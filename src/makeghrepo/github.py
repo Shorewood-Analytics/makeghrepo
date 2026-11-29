@@ -13,6 +13,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
+from makeghrepo.config import DEFAULT_MERGE_METHODS
+
 RULESET_NAME = "protect-main"
 REVIEW_RULESET_NAME = "require-pr-and-ci"
 REQUIRED_CHECK = "ci"  # must match the job name in templates/*/.github/workflows/ci.yml
@@ -41,6 +43,12 @@ def api(method: str, path: str, body: Any = None) -> Any:
 
 def current_user() -> str:
     return gh("api", "user", "--jq", ".login").strip()
+
+
+def user_orgs() -> list[str]:
+    """Logins of the organizations the authenticated user belongs to (may be empty)."""
+    out = gh("api", "--paginate", "user/orgs", "--jq", ".[].login")
+    return [line.strip() for line in out.splitlines() if line.strip()]
 
 
 def owner_type(login: str) -> str:
@@ -72,24 +80,31 @@ def create_repo(repo: str, source: Path, description: str, private: bool) -> Non
        "--description", description, "--source", str(source), "--remote", "origin")  # fmt: skip
 
 
-def ruleset_body() -> dict[str, Any]:
-    """History protections apply to everyone, including the owner."""
+def ruleset_body(merge_methods: tuple[str, ...] = DEFAULT_MERGE_METHODS) -> dict[str, Any]:
+    """History protections apply to everyone, including the owner.
+
+    Linear history is dropped whenever merge commits are allowed (the default);
+    it would otherwise reject every merge-commit PR.
+    """
+    rules: list[dict[str, Any]] = [{"type": "deletion"}, {"type": "non_fast_forward"}]
+    if "merge" not in merge_methods:
+        rules.append({"type": "required_linear_history"})
     return {
         "name": RULESET_NAME,
         "target": "branch",
         "enforcement": "active",
         "bypass_actors": [],
         "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
-        "rules": [
-            {"type": "deletion"},
-            {"type": "non_fast_forward"},
-            {"type": "required_linear_history"},
-        ],
+        "rules": rules,
     }
 
 
-def review_ruleset_body(owner_id: int | None) -> dict[str, Any]:
-    """Squash PR plus passing ``ci`` for everyone except a personal repository's owner.
+def review_ruleset_body(
+    owner_id: int | None, merge_methods: tuple[str, ...] = DEFAULT_MERGE_METHODS
+) -> dict[str, Any]:
+    """PR plus passing ``ci`` for everyone except a personal repository's owner.
+
+    The PR may merge only by ``merge_methods`` (all three by default).
 
     ``owner_id`` is the verified numeric ID of a personal owner, or ``None`` for an
     organization repository, where nobody bypasses the gate. The personal exception
@@ -102,7 +117,7 @@ def review_ruleset_body(owner_id: int | None) -> dict[str, Any]:
         else [{"actor_type": "User", "actor_id": owner_id, "bypass_mode": "always"}]
     )
     return {
-        **ruleset_body(),
+        **ruleset_body(merge_methods),
         "name": REVIEW_RULESET_NAME,
         "bypass_actors": bypass,
         "rules": [
@@ -114,7 +129,7 @@ def review_ruleset_body(owner_id: int | None) -> dict[str, Any]:
                     "require_code_owner_review": False,
                     "require_last_push_approval": False,
                     "required_review_thread_resolution": True,
-                    "allowed_merge_methods": ["squash"],
+                    "allowed_merge_methods": list(merge_methods),
                 },
             },
             {
@@ -132,7 +147,7 @@ def review_ruleset_body(owner_id: int | None) -> dict[str, Any]:
     }
 
 
-def configure_ruleset(repo: str) -> None:
+def configure_ruleset(repo: str, merge_methods: tuple[str, ...] = DEFAULT_MERGE_METHODS) -> None:
     # Use GitHub's repository owner, never the caller or commit author identity.
     owner = api("GET", f"repos/{repo}")["owner"]
     owner_id = owner.get("id")
@@ -148,7 +163,7 @@ def configure_ruleset(repo: str) -> None:
     ):
         raise GhError("owner push bypass requires a personal repository with a verified owner ID")
 
-    bodies = [ruleset_body(), review_ruleset_body(owner_id)]
+    bodies = [ruleset_body(merge_methods), review_ruleset_body(owner_id, merge_methods)]
     existing = []
     page = 1
     while True:
@@ -188,6 +203,11 @@ def configure_ruleset(repo: str) -> None:
     gate_types = {rule["type"] for rule in review["rules"]}
     if gates.keys() - gate_types:
         raise GhError(f"customized rules in {REVIEW_RULESET_NAME!r}; cannot grant owner bypass")
+    if "merge" in merge_methods and "required_linear_history" in legacy:
+        raise GhError(
+            f"{RULESET_NAME!r} requires linear history, which rejects merge commits; "
+            "remove that rule deliberately before enabling merge commits"
+        )
     for index, default in enumerate(review["rules"]):
         kind = default["type"]
         if kind in legacy and kind in gates and legacy[kind] != gates[kind]:
@@ -263,12 +283,15 @@ def disable_actions(repo: str) -> None:
     api("PUT", f"repos/{repo}/actions/permissions", {"enabled": False})
 
 
-def settings_body(private: bool) -> dict[str, Any]:
+def settings_body(
+    private: bool, merge_methods: tuple[str, ...] = DEFAULT_MERGE_METHODS
+) -> dict[str, Any]:
     body: dict[str, Any] = {
         "has_wiki": False,
-        "allow_squash_merge": True,
-        "allow_merge_commit": False,
-        "allow_rebase_merge": False,
+        # Every method is set explicitly, so a re-run converges on the chosen set.
+        "allow_squash_merge": "squash" in merge_methods,
+        "allow_merge_commit": "merge" in merge_methods,
+        "allow_rebase_merge": "rebase" in merge_methods,
         # Requested either way, but confirmed live (GET after PATCH) that this
         # silently stays false on a Free-plan private repo — there's no
         # ruleset/required-check there for auto-merge to wait on, so GitHub
@@ -277,9 +300,13 @@ def settings_body(private: bool) -> dict[str, Any]:
         "allow_auto_merge": True,
         "allow_update_branch": True,
         "delete_branch_on_merge": True,
-        "squash_merge_commit_title": "PR_TITLE",
-        "squash_merge_commit_message": "PR_BODY",
     }
+    if "squash" in merge_methods:
+        body["squash_merge_commit_title"] = "PR_TITLE"
+        body["squash_merge_commit_message"] = "PR_BODY"
+    if "merge" in merge_methods:
+        body["merge_commit_title"] = "PR_TITLE"
+        body["merge_commit_message"] = "PR_BODY"
     if not private:  # free on public repos; private needs Advanced Security
         body["security_and_analysis"] = {
             "secret_scanning": {"status": "enabled"},
@@ -296,6 +323,7 @@ def configure_all(
     push: Callable[[], object] | None = None,
     log: Callable[[str], None] = print,
     org: bool = False,
+    merge_methods: tuple[str, ...] = DEFAULT_MERGE_METHODS,
 ) -> list[str]:
     """Apply every setting; return the names of failed steps (the rest still run).
 
@@ -332,7 +360,7 @@ def configure_all(
         # gate — the local smoke test is the only gate left for these repos.
         log("  - private repo: skipping ruleset, secret scanning, vuln reporting (need paid plan)")
 
-    settings_err = run(lambda: api("PATCH", f"repos/{repo}", settings_body(private)))
+    settings_err = run(lambda: api("PATCH", f"repos/{repo}", settings_body(private, merge_methods)))
     report("repo settings", settings_err)
     actions_disabled = True  # only meaningful, and only checked below, when private
     if private:
@@ -389,7 +417,7 @@ def configure_all(
                 futures[i] = pool.submit(run, fn)
         push_failed = push_index is not None and futures[push_index].result() is not None
         ruleset_err = (
-            run(lambda: configure_ruleset(repo))
+            run(lambda: configure_ruleset(repo, merge_methods))
             if not private and not push_blocked and not push_failed
             else None
         )

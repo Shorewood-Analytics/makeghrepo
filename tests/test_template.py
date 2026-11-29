@@ -85,7 +85,14 @@ def test_owner_push_docs_keep_agents_on_prs(tmp_path, private):
         assert "`ci` check must pass for agent-authored work" in agents
         assert "owner (`someone`)" in readme
         assert "without a PR or passing CI" in readme
-        assert "Force-push, deletion, and merge commits remain blocked for everyone" in readme
+        assert "Force-push and deletion remain blocked for everyone." in readme
+        assert "merged by squash, merge, rebase" in readme
+
+
+def test_readme_states_the_merge_methods_actually_enabled(tmp_path):
+    readme = (render(tmp_path, [], merge_methods=["squash"]) / "README.md").read_text()
+    assert "merged by squash" in readme
+    assert "Force-push, deletion, and merge commits remain blocked for everyone." in readme
 
 
 @pytest.mark.parametrize(

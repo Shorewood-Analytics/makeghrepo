@@ -5,7 +5,9 @@ from pathlib import Path
 
 import pytest
 
-from makeghrepo import github
+from makeghrepo import config, github
+
+LEGACY = config.LEGACY_MERGE_METHODS  # the squash-only contract in fixtures/github_defaults.json
 
 
 @pytest.fixture
@@ -15,8 +17,8 @@ def github_defaults():
 
 
 def test_ruleset_matches_shared_policy(github_defaults):
-    assert github.ruleset_body() == github_defaults["ruleset"]
-    assert github.review_ruleset_body(123) == github_defaults["review_ruleset"]
+    assert github.ruleset_body(LEGACY) == github_defaults["ruleset"]
+    assert github.review_ruleset_body(123, LEGACY) == github_defaults["review_ruleset"]
 
 
 @pytest.mark.parametrize("private", [False, True])
@@ -24,7 +26,7 @@ def test_settings_match_shared_policy(private, github_defaults):
     expected = github_defaults["settings"].copy()
     if not private:
         expected["security_and_analysis"] = github_defaults["public_security_and_analysis"]
-    assert github.settings_body(private) == expected
+    assert github.settings_body(private, LEGACY) == expected
 
 
 class Calls(list):
@@ -62,8 +64,8 @@ def test_create_repo_adds_remote_without_pushing(calls, tmp_path):
 
 
 def test_rulesets_keep_history_protected_and_only_exempt_owner_from_review():
-    history = github.ruleset_body()
-    review = github.review_ruleset_body(123)
+    history = github.ruleset_body(LEGACY)
+    review = github.review_ruleset_body(123, LEGACY)
     assert history["bypass_actors"] == []
     assert {r["type"] for r in history["rules"]} == {
         "deletion",
@@ -84,7 +86,7 @@ def test_rulesets_keep_history_protected_and_only_exempt_owner_from_review():
 
 def test_organization_review_ruleset_has_no_bypass_actor(github_defaults):
     personal = github_defaults["review_ruleset"]
-    assert github.review_ruleset_body(None) == {**personal, "bypass_actors": []}
+    assert github.review_ruleset_body(None, LEGACY) == {**personal, "bypass_actors": []}
 
 
 def _graphql_projects(*nodes: dict, kind: str = "user") -> str:
@@ -217,7 +219,7 @@ def test_ruleset_does_not_wait_for_slow_project(calls, monkeypatch):
         ruleset_started.wait(0.5)
         project_finished.set()
 
-    def check_ruleset(_):
+    def check_ruleset(_, *args):
         assert project_started.wait(0.5)
         assert not project_finished.is_set()
         ruleset_started.set()
@@ -378,3 +380,30 @@ def test_repo_exists_distinguishes_missing_from_errors(monkeypatch):
     monkeypatch.setattr(github, "gh", offline)
     with pytest.raises(github.GhError):
         github.repo_exists("me/x")
+
+
+def test_new_repositories_enable_every_merge_method_by_default():
+    assert config.DEFAULT_MERGE_METHODS == ("squash", "merge", "rebase")
+    settings = github.settings_body(False)
+    assert settings["allow_squash_merge"] is True
+    assert settings["allow_merge_commit"] is True
+    assert settings["allow_rebase_merge"] is True
+    review = github.review_ruleset_body(123)
+    (pull,) = [r for r in review["rules"] if r["type"] == "pull_request"]
+    assert pull["parameters"]["allowed_merge_methods"] == ["squash", "merge", "rebase"]
+
+
+def test_merge_commits_require_dropping_linear_history_but_never_other_protections():
+    kinds = {r["type"] for r in github.ruleset_body()["rules"]}
+    assert kinds == {"deletion", "non_fast_forward"}  # merge allowed: no linear history
+    squash_only = {r["type"] for r in github.ruleset_body(("squash",))["rules"]}
+    assert "required_linear_history" in squash_only
+
+
+@pytest.mark.parametrize("methods", [("squash",), ("rebase",), ("squash", "rebase")])
+def test_disabled_methods_are_switched_off_explicitly(methods):
+    settings = github.settings_body(False, methods)
+    assert settings["allow_squash_merge"] == ("squash" in methods)
+    assert settings["allow_merge_commit"] is False
+    assert settings["allow_rebase_merge"] == ("rebase" in methods)
+    assert ("squash_merge_commit_title" in settings) == ("squash" in methods)

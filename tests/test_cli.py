@@ -41,8 +41,9 @@ def gh(tmp_path, monkeypatch):
 
     monkeypatch.setattr(github, "owner_type", owner_type)
 
-    def configure_all(repo, *, private, push, log, org=False):
+    def configure_all(repo, *, private, push, log, org=False, merge_methods=None):
         state["calls"].append(("configure", repo, private, push is not None, org))
+        state["merge_methods"] = merge_methods
         return state["failed"]
 
     monkeypatch.setattr(github, "configure_all", configure_all)
@@ -687,3 +688,148 @@ def test_resume_lookup_failure_never_pushes_or_configures(tmp_path, gh, monkeypa
     assert "Could not check remote main; refusing to push" in result.output
     assert gh["calls"] == []
     assert gitcli.out(dest, "rev-parse", "HEAD") == before
+
+
+# ---- default owner, onboarding and merge methods ----
+
+
+def _saved(**kwargs):
+    from makeghrepo import config
+
+    config.save(config.Config(**kwargs))
+
+
+def test_new_repo_enables_every_merge_method_and_records_it(tmp_path, gh):
+    assert runner.invoke(app, ["methods"]).exit_code == 0
+    assert gh["merge_methods"] == ("squash", "merge", "rebase")
+    assert gitops.read_marker(tmp_path / "methods")["merge_methods"] == [
+        "squash", "merge", "rebase",
+    ]  # fmt: skip
+
+
+def test_merge_methods_flag_and_saved_default(tmp_path, gh):
+    assert runner.invoke(app, ["one", "--merge-methods", "squash,rebase"]).exit_code == 0
+    assert gh["merge_methods"] == ("squash", "rebase")
+    _saved(merge_methods=("merge",))
+    assert runner.invoke(app, ["two"]).exit_code == 0
+    assert gh["merge_methods"] == ("merge",)
+    assert runner.invoke(app, ["three", "--merge-methods", "all"]).exit_code == 0
+    assert gh["merge_methods"] == ("squash", "merge", "rebase")
+
+
+def test_invalid_merge_methods_stop_before_github(tmp_path, gh):
+    result = runner.invoke(app, ["bad", "--merge-methods", "octopus"])
+    assert result.exit_code == 1
+    assert "octopus" in result.output
+    assert gh["calls"] == []
+
+
+def test_saved_default_owner_is_used_and_flag_and_env_beat_it(tmp_path, gh, monkeypatch):
+    _saved(owner="acme")
+    assert runner.invoke(app, ["one"]).exit_code == 0
+    assert ("configure", "acme/one", False, True, True) in gh["calls"]
+    assert runner.invoke(app, ["two", "--owner", "me"]).exit_code == 0
+    assert ("configure", "me/two", False, True, False) in gh["calls"]
+    monkeypatch.setenv("MAKEGHREPO_OWNER", "me")
+    assert runner.invoke(app, ["three"]).exit_code == 0
+    assert ("configure", "me/three", False, True, False) in gh["calls"]
+
+
+def test_a_broken_config_file_is_an_error_not_a_silent_fallback(tmp_path, gh):
+    from makeghrepo import config
+
+    path = config.config_path()
+    path.write_text('owner = "../evil"\n')
+    result = runner.invoke(app, ["oops"])
+    assert result.exit_code == 1
+    assert gh["calls"] == []
+
+
+def test_configure_saves_an_organization_default(tmp_path, gh):
+    from makeghrepo import config
+
+    result = runner.invoke(app, ["--configure", "--owner", "acme", "--merge-methods", "squash"])
+    assert result.exit_code == 0, result.output
+    assert config.load() == config.Config("acme", ("squash",))
+    assert not gh["calls"] or all(c[0] == "owner_type" for c in gh["calls"])
+
+
+def test_configure_refuses_another_users_account(tmp_path, gh):
+    from makeghrepo import config
+
+    result = runner.invoke(app, ["--configure", "--owner", "someone"])
+    assert result.exit_code == 1
+    assert "another user's account" in result.output
+    assert config.load() == config.Config()
+
+
+def test_configure_without_a_terminal_needs_an_owner(tmp_path, gh):
+    result = runner.invoke(app, ["--configure"])
+    assert result.exit_code == 1
+    assert "--owner" in result.output
+
+
+def test_configure_rejects_project_arguments(tmp_path, gh):
+    result = runner.invoke(app, ["--configure", "thing", "--owner", "acme"])
+    assert result.exit_code == 1
+    assert "only accepts" in result.output
+
+
+def test_configure_offers_the_account_and_organizations(tmp_path, gh, monkeypatch):
+    from makeghrepo import config
+
+    monkeypatch.setattr(github, "user_orgs", lambda: ["acme", "Me"])
+    monkeypatch.setattr("makeghrepo.cli._interactive", lambda: True)
+    result = runner.invoke(app, ["--configure"], input="2\n\n")
+    assert result.exit_code == 0, result.output
+    assert "1. me  (your account)" in result.output
+    assert "2. acme" in result.output
+    assert "Me" not in result.output.replace("Merge", "")  # own account listed once
+    assert config.load() == config.Config("acme", ("squash", "merge", "rebase"))
+
+
+def test_first_interactive_run_asks_where_repos_should_live(tmp_path, gh, monkeypatch):
+    from makeghrepo import config
+
+    monkeypatch.setattr(github, "user_orgs", lambda: ["acme"])
+    monkeypatch.setattr("makeghrepo.cli._interactive", lambda: True)
+    result = runner.invoke(app, ["first"], input="2\n\n")
+    assert result.exit_code == 0, result.output
+    assert "First run" in result.output
+    assert ("configure", "acme/first", False, True, True) in gh["calls"]
+    assert config.load().owner == "acme"
+    gh["calls"].clear()
+    assert runner.invoke(app, ["second"]).exit_code == 0  # no second prompt
+    assert ("configure", "acme/second", False, True, True) in gh["calls"]
+
+
+def test_non_interactive_first_run_keeps_the_personal_default(tmp_path, gh):
+    from makeghrepo import config
+
+    assert runner.invoke(app, ["quiet"]).exit_code == 0
+    assert ("configure", "me/quiet", False, True, False) in gh["calls"]
+    assert not config.config_path().exists()
+
+
+def test_resume_legacy_marker_stays_squash_only_and_refuses_a_change(tmp_path, gh):
+    assert runner.invoke(app, ["old"]).exit_code == 0
+    dest = tmp_path / "old"
+    marker = gitops.read_marker(dest)
+    del marker["merge_methods"]
+    gitops.write_marker(dest, marker)
+    gh["existing"].add("me/old")
+    result = runner.invoke(app, ["old"])
+    assert result.exit_code == 0, result.output
+    assert gh["merge_methods"] == ("squash",)
+    result = runner.invoke(app, ["old", "--merge-methods", "all"])
+    assert result.exit_code == 1
+    assert "a resume never changes them" in result.output
+
+
+def test_dry_run_reports_owner_source_and_methods(tmp_path, gh, request):
+    _saved(owner="acme", merge_methods=("squash", "rebase"))
+    request.getfixturevalue("forbid_effects")  # only after the config exists
+    result = runner.invoke(app, ["plan", "--dry-run"])
+    assert result.exit_code == 0, result.output
+    assert "Owner requested: acme (saved default)" in result.output
+    assert "Merge methods enabled on a new repository: squash, rebase" in result.output

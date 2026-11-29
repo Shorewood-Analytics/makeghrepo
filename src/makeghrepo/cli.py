@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from enum import StrEnum
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
@@ -10,7 +11,7 @@ from typing import Annotated
 
 import typer
 
-from makeghrepo import inputs, names
+from makeghrepo import config, inputs, names
 
 app = typer.Typer(add_completion=True, context_settings={"help_option_names": ["-h", "--help"]})
 LANGS = inputs.LANGS
@@ -50,6 +51,62 @@ def _project_name(raw: str, langs: list[str]) -> str:
     return name
 
 
+def _parse_methods(raw: str | None) -> tuple[str, ...] | None:
+    try:
+        return None if raw is None else config.parse_merge_methods(raw)
+    except config.ConfigError as exc:
+        raise fail(str(exc)) from exc
+
+
+def _interactive() -> bool:
+    return sys.stdin.isatty() and sys.stdout.isatty()
+
+
+def _onboard(owner: str | None, methods: tuple[str, ...] | None) -> config.Config:
+    """Choose and save the default owner/organization and merge methods.
+
+    Asks only when a terminal is attached; otherwise ``--owner`` must be given.
+    The owner is verified against GitHub (yours, or an organization) before saving.
+    GitHub still enforces who may create repositories in an organization at creation.
+    """
+    from makeghrepo import github
+
+    try:
+        current = config.load()
+        user = names.validate_owner(github.current_user())
+        if owner is None:
+            if not _interactive():
+                raise ValueError("no terminal: pass --owner LOGIN to set the default owner")
+            choices = [user, *[o for o in github.user_orgs() if o.lower() != user.lower()]]
+            typer.echo("Who should own new repositories by default?")
+            for number, login in enumerate(choices, 1):
+                typer.echo(f"  {number}. {login}" + ("  (your account)" if login == user else ""))
+            default = next(
+                (i for i, c in enumerate(choices, 1) if c.lower() == (current.owner or "").lower()),
+                1,
+            )
+            pick = 0
+            while not 1 <= pick <= len(choices):
+                pick = typer.prompt("Choose a number", type=int, default=default)
+            owner = choices[pick - 1]
+        owner = names.validate_owner(owner)
+        if owner.lower() != user.lower() and github.owner_type(owner) != "Organization":
+            raise ValueError(f"{owner} is another user's account; choose yours or an organization")
+        if methods is None:
+            methods = current.merge_methods or config.DEFAULT_MERGE_METHODS
+            if _interactive():
+                answer = typer.prompt(
+                    f"Merge methods to enable on new repos ({', '.join(config.MERGE_METHODS)}, "
+                    "or all)", default=",".join(methods))  # fmt: skip
+                methods = config.parse_merge_methods(answer)
+        saved = config.Config(owner=owner, merge_methods=methods)
+        path = config.save(saved)
+    except (ValueError, RuntimeError, OSError) as exc:  # includes ConfigError, GhError
+        raise fail(str(exc)) from exc
+    typer.echo(f"saved {path}\n  default owner: {owner}\n  merge methods: {', '.join(methods)}")
+    return saved
+
+
 def _dry_run(
     raw_name: str | None,
     langs: list[str],
@@ -59,6 +116,7 @@ def _dry_run(
     project_license: ProjectLicense | None,
     render: Path | None,
     owner: str | None,
+    merge_methods: tuple[str, ...] | None,
     render_only: tuple[str | None, ...],
 ) -> None:
     """Print the bootstrap plan without writing files, running commands or using the network.
@@ -92,7 +150,19 @@ def _dry_run(
     resume_note = "yes (a real run would try to resume it)" if exists else "no"
     typer.echo(f"Destination already exists: {resume_note}")
     typer.echo(f"Visibility requested: {'private' if private else 'public'}")
-    typer.echo(f"Owner requested: {owner or 'the authenticated user (looked up at creation)'}")
+    try:
+        saved = config.load()
+    except config.ConfigError as exc:
+        raise fail(str(exc)) from exc
+    if owner is None and os.environ.get("MAKEGHREPO_OWNER"):
+        owner_text = f"{os.environ['MAKEGHREPO_OWNER']} (from $MAKEGHREPO_OWNER)"
+    elif owner is None and saved.owner:
+        owner_text = f"{saved.owner} (saved default)"
+    else:
+        owner_text = owner or "the authenticated user (looked up at creation)"
+    typer.echo(f"Owner requested: {owner_text}")
+    methods = merge_methods or saved.merge_methods or config.DEFAULT_MERGE_METHODS
+    typer.echo(f"Merge methods enabled on a new repository: {', '.join(methods)}")
     typer.echo(f"License requested: {(project_license or ProjectLicense.NONE).value}")
     typer.echo(f"Python library layout: {'yes' if lib else 'no'}")
     typer.echo(
@@ -154,10 +224,40 @@ def main(
             "$MAKEGHREPO_OWNER). With --render: the owner name in the preview.",
         ),
     ] = None,
+    merge_methods_opt: Annotated[
+        str | None,
+        typer.Option(
+            "--merge-methods",
+            metavar="LIST",
+            help="Merge methods to enable on the new repo: comma-separated squash,merge,rebase "
+            "or all (default: all, or your saved default).",
+        ),
+    ] = None,
+    configure: Annotated[
+        bool,
+        typer.Option(
+            "--configure",
+            help="Choose and save your default owner/organization and merge methods, then exit.",
+        ),
+    ] = False,
     author: Annotated[str | None, typer.Option("--author", hidden=True)] = None,
     description: Annotated[str | None, typer.Option("--description", hidden=True)] = None,
     year: Annotated[str | None, typer.Option("--year", hidden=True)] = None,
 ) -> None:
+    merge_methods = _parse_methods(merge_methods_opt)
+    if configure:
+        if (
+            words
+            or private
+            or lib
+            or project_license
+            or render
+            or dry_run
+            or any(v is not None for v in (author, description, year))
+        ):
+            raise fail("--configure only accepts --owner and --merge-methods")
+        _onboard(owner, merge_methods)
+        return
     try:
         raw_name, langs = inputs.parse_words(list(words or []))
         # Reject invalid names before any authenticated gh operation. Normalization
@@ -178,6 +278,7 @@ def main(
             project_license=project_license,
             render=render,
             owner=owner,
+            merge_methods=merge_methods,
             render_only=(author, description, year),
         )
         return
@@ -201,6 +302,7 @@ def main(
                 "private": private,
                 "py_lib": lib,
                 "project_license": (project_license or ProjectLicense.NONE).value,
+                "merge_methods": list(merge_methods or config.DEFAULT_MERGE_METHODS),
                 "languages": langs,
             })  # fmt: skip
         except (ValueError, OSError) as exc:
@@ -219,7 +321,19 @@ def main(
         # The commit identity is always the authenticated user; the repository
         # owner may instead be an organization that user can create repos in.
         user = names.validate_owner(github.current_user())
-        owner = names.validate_owner(owner or os.environ.get("MAKEGHREPO_OWNER") or user)
+        saved = config.load()
+        if (
+            owner is None
+            and not os.environ.get("MAKEGHREPO_OWNER")
+            and saved.owner is None
+            and not config.config_path().exists()
+            and _interactive()
+        ):
+            typer.echo("First run: choose where new repositories should live.")
+            saved = _onboard(None, merge_methods)
+        owner = names.validate_owner(
+            owner or os.environ.get("MAKEGHREPO_OWNER") or saved.owner or user
+        )
         org = False
         if owner.lower() != user.lower():
             if github.owner_type(owner) != "Organization":
@@ -262,6 +376,19 @@ def main(
             gitops.validate_origin(dest, repo)
         except RuntimeError as exc:  # includes gitops.GitError
             raise fail(str(exc)) from exc
+        recorded_methods = marker.get("merge_methods")
+        if recorded_methods is None:
+            recorded_methods = config.LEGACY_MERGE_METHODS  # created squash-only
+        try:
+            recorded_methods = config.parse_merge_methods(list(recorded_methods))  # type: ignore[arg-type]
+        except (config.ConfigError, TypeError) as exc:
+            raise fail(f"{dest} has an invalid recorded merge-method list: {exc}") from exc
+        if merge_methods is not None and merge_methods != recorded_methods:
+            raise fail(
+                f"{repo} was created with merge methods {', '.join(recorded_methods)}; "
+                "a resume never changes them. Re-run without --merge-methods"
+            )
+        merge_methods = recorded_methods
         if private and not marker.get("private"):
             raise fail(f"{repo} was created public; re-run without --private or pick another name")
         want_private = bool(marker.get("private"))
@@ -288,6 +415,7 @@ def main(
             _project_name(name, langs)
         except ValueError as exc:
             raise fail(str(exc)) from exc
+        merge_methods = merge_methods or saved.merge_methods or config.DEFAULT_MERGE_METHODS
         typer.echo(f"creating {dest} [{', '.join(langs) or 'any language'}]")
         author_name = gitops.author_from_git_config()[0] or user
         scaffold.render(dest, {
@@ -301,6 +429,7 @@ def main(
             "private": private,
             "py_lib": lib,
             "project_license": (project_license or ProjectLicense.NONE).value,
+            "merge_methods": list(merge_methods),
             "languages": langs,
         })  # fmt: skip
         gitops.init(dest)
@@ -316,6 +445,7 @@ def main(
             "languages": langs,
             "lib": lib,
             "license": (project_license or ProjectLicense.NONE).value,
+            "merge_methods": list(merge_methods),
             "created_by": f"makeghrepo {_version()}",
         })  # fmt: skip
 
@@ -371,7 +501,9 @@ def main(
             f"Local project is intact at {dest}; re-run to retry."
         ) from exc
     push = None if pushed else lambda: gitops.push_main(dest)
-    failed = github.configure_all(repo, private=private, push=push, log=typer.echo, org=org)
+    failed = github.configure_all(
+        repo, private=private, push=push, log=typer.echo, org=org, merge_methods=merge_methods
+    )
     typer.echo(f"\nhttps://github.com/{repo}\ncd {dest}")
     if failed:
         typer.echo(f"{len(failed)} step(s) failed. Fix, then re-run: makeghrepo {name}")
