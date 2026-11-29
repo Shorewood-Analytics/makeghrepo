@@ -207,10 +207,12 @@ jobs:
           category: "/language:${{ matrix.language }}"
 
 ### END
-### FILE .github/workflows/release.yml exec=0 bytes=756 encoding=utf-8
+### FILE .github/workflows/release.yml exec=0 bytes=921 encoding=utf-8
 name: Release
 
 # Publish: push a tag, e.g. `git tag v0.1.1 && git push --tags`.
+# No files are attached to the release (the default): it is tag + notes only.
+# Regenerate with `--release-assets` to build and attach wheels, binaries or tarballs.
 on:
   push:
     tags: ["v*"]

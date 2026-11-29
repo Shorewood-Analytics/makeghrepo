@@ -96,7 +96,8 @@ def test_commit_refuses_junk_and_keeps_nothing_committed(tmp_path):
 
 
 def test_junk_pattern_matches_the_generated_ci_check():
-    ci = Path(gitops.__file__).parent / "templates/project/template/.github/workflows/ci.yml.jinja"
+    workflows = Path(gitops.__file__).parent / "templates/project/template/.github/workflows"
+    ci = workflows / "[% if not private %]ci.yml[% endif %].jinja"
     assert f"grep -Ei '{gitops.JUNK_PATTERN}'" in ci.read_text()
 
 

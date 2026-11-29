@@ -1,8 +1,9 @@
 name: Auto-release
 
 # Every merge to main is a release: once this commit's `ci` check has passed,
-# tag the next minor version and publish a GitHub release with the built
-# wheel and sdist. The version is dynamic (uv-dynamic-versioning reads the
+# tag the next minor version and publish a GitHub release[% if release_assets %] with the built
+# wheel and sdist[% else %] (tag and generated notes only: no files are attached,
+# regenerate with `--release-assets` to attach the wheel and sdist)[% endif %]. The version is dynamic (uv-dynamic-versioning reads the
 # tag), so nothing is committed and no PR is needed. Tags aren't covered by
 # the protect-main ruleset. Run by hand (workflow_dispatch) to retry.
 on:
@@ -28,7 +29,9 @@ jobs:
       contents: read
       checks: read
     outputs:
+[% if release_assets %]
       artifact-id: ${{ steps.artifact.outputs.artifact-id }}
+[% endif %]
       skip: ${{ steps.guard.outputs.skip }}
       version: ${{ steps.tag.outputs.version }}
     steps:
@@ -74,8 +77,11 @@ jobs:
           uv sync --locked
           uv run pytest
           uv audit --locked --preview-features audit-command
+[% if release_assets %]
           uv build
+[% endif %]
           echo "version=$version" >> "$GITHUB_OUTPUT"
+[% if release_assets %]
       - name: Save release artifacts
         if: steps.guard.outputs.skip != 'true'
         id: artifact
@@ -84,6 +90,7 @@ jobs:
           name: release-dist
           path: dist/
           if-no-files-found: error
+[% endif %]
 
   release:
     needs: build
@@ -92,13 +99,16 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: write
+[% if release_assets %]
       actions: read
+[% endif %]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
+[% if release_assets %]
       - name: Download release artifacts
         env:
           GH_TOKEN: ${{ github.token }}
@@ -107,6 +117,7 @@ jobs:
           mkdir dist
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > artifact.zip
           unzip -q artifact.zip -d dist
+[% endif %]
       - name: Tag
         id: tag
         env:
@@ -129,4 +140,4 @@ jobs:
         env:
           VERSION: ${{ steps.tag.outputs.version }}
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "v$VERSION" dist/* --verify-tag --generate-notes
+        run: gh release create "v$VERSION"[[ " dist/*" if release_assets else "" ]] --verify-tag --generate-notes

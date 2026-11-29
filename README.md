@@ -77,6 +77,22 @@ New projects have **no license by default**, whether public or private: no `LICE
 
 Projects go in `~/code/GitHub/<name>`. Set `MAKEGHREPO_DIR` to use another folder.
 
+### Release assets and private repos
+
+Releases attach **no files by default**: `release.yml` and `auto-release.yml` run
+the tests, audit and version checks, then create a release from a tag with
+generated notes. They no longer build wheels, binaries or tarballs, or upload and
+download workflow artifacts, which can exhaust storage and stall Actions.
+`--release-assets` opts a new repo back in to the build-and-attach pipeline
+(wheel and sdist, Rust/Go/CMake binaries, npm tarball, each with `SHA256SUMS`).
+It is decided at creation: a resume never re-renders workflows, so it refuses a
+changed `--release-assets`.
+
+Private repos get **no GitHub Actions files at all**: no `ci.yml`, `release.yml`,
+`auto-release.yml`, `codeql.yml` or `dependabot.yml`, in addition to Actions being
+disabled on the repository. Their only gate is the local checks run before the
+first commit. `--release-assets` has no effect on them.
+
 ### Default owner and merge methods
 
 No account or organization is built into makeghrepo. Choose your default once:

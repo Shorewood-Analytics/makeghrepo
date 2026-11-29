@@ -43,6 +43,9 @@ py_lib:
 merge_methods:
   type: yaml
   default: "[squash, merge, rebase]"
+release_assets:
+  type: bool
+  default: false
 project_license:
   type: str
   choices: ["none", "MIT"]

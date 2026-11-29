@@ -77,7 +77,7 @@ def test_owner_push_docs_keep_agents_on_prs(tmp_path, private):
     readme = (dest / "README.md").read_text()
     assert "never push directly to `main` or use the owner's bypass" in agents
     assert "even when authenticated as the owner" in agents
-    assert (dest / ".github/workflows/ci.yml").is_file()
+    assert (dest / ".github/workflows/ci.yml").is_file() is not private
     if private:
         assert "GitHub Actions is disabled" in agents
         assert "no ruleset is installed" in readme
@@ -151,10 +151,23 @@ def test_dependabot_follows_languages(tmp_path):
     assert ecosystems == {"github-actions"} | declared
 
 
-def test_private_repo_has_no_codeql(tmp_path):
-    assert not (
-        render(tmp_path, ["python"], private=True) / ".github/workflows/codeql.yml"
-    ).exists()
+def test_private_repo_has_no_github_actions_files_at_all(tmp_path):
+    """Actions is disabled on private repos, so nothing may ship that implies it runs."""
+    dest = render(tmp_path, ["python", "rust", "docker"], private=True)
+    workflow_files = [
+        p
+        for p in (dest / ".github/workflows").rglob("*")
+        if p.is_file() and ".claude" not in p.parts  # a tool-local scratch marker is not ours
+    ]
+    assert not workflow_files
+    assert not (dest / ".github/dependabot.yml").exists()  # Dependabot runs on Actions minutes
+    assert not [
+        p for p in files_of(dest) if ("workflows" in p and ".claude" not in p) or "dependabot" in p
+    ]
+    assert (dest / ".github/pull_request_template.md").is_file()  # not Actions
+    local_checks = (dest / "AGENTS.md").read_text()
+    assert "GitHub Actions is disabled" in local_checks
+    assert "cargo" in local_checks  # the local checks are the only gate left
 
 
 def test_codeql_languages(tmp_path):

@@ -65,6 +65,11 @@ def _combos() -> dict[str, dict[str, object]]:
     combos["base-private"] = {"languages": [], "private": True}
     combos["python-private"] = {"languages": ["python"], "private": True}
     combos["all-private"] = {"languages": list(scaffold.LANGUAGES), "private": True}
+    combos["python-release-assets"] = {"languages": ["python"], "release_assets": True}
+    combos["all-release-assets"] = {
+        "languages": list(scaffold.LANGUAGES),
+        "release_assets": True,
+    }
     combos["python-lib"] = {"languages": ["python"], "py_lib": True}
     combos["all-mit"] = {"languages": list(scaffold.LANGUAGES), "project_license": "MIT"}
     combos["all-private-mit"] = {
@@ -137,7 +142,15 @@ def diff_report(name: str, expected: str, actual: str, limit: int = 80) -> str:
 
 
 # Visibility and license variants run the same checks as their default twins.
-_MATRIX_SKIP = {"base-private", "python-private", "all-private", "all-mit", "all-private-mit"}
+_MATRIX_SKIP = {
+    "base-private",
+    "python-private",
+    "all-private",
+    "all-mit",
+    "all-private-mit",
+    "python-release-assets",
+    "all-release-assets",
+}
 LINUX_RUNNER = "ubuntu-24.04"
 MAC_RUNNER = "macos-latest"
 

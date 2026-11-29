@@ -833,3 +833,57 @@ def test_dry_run_reports_owner_source_and_methods(tmp_path, gh, request):
     assert result.exit_code == 0, result.output
     assert "Owner requested: acme (saved default)" in result.output
     assert "Merge methods enabled on a new repository: squash, rebase" in result.output
+
+
+# ---- release assets are opt-in ----
+
+
+def test_release_assets_are_off_by_default_and_recorded(tmp_path, gh):
+    assert runner.invoke(app, ["plain", "python"]).exit_code == 0
+    dest = tmp_path / "plain"
+    assert gitops.read_marker(dest)["release_assets"] is False
+    release = (dest / ".github/workflows/release.yml").read_text()
+    assert "upload-artifact" not in release
+    assert "dist/*" not in release
+    auto = (dest / ".github/workflows/auto-release.yml").read_text()
+    assert "upload-artifact" not in auto
+    assert "uv build" not in auto
+
+
+def test_release_assets_flag_attaches_files(tmp_path, gh):
+    assert runner.invoke(app, ["bundled", "python", "--release-assets"]).exit_code == 0
+    dest = tmp_path / "bundled"
+    assert gitops.read_marker(dest)["release_assets"] is True
+    assert "upload-artifact" in (dest / ".github/workflows/release.yml").read_text()
+    assert "dist/*" in (dest / ".github/workflows/auto-release.yml").read_text()
+
+
+def test_private_repos_ship_no_workflows_whatever_the_flags(tmp_path, gh):
+    result = runner.invoke(app, ["hush", "python", "--private", "--release-assets"])
+    assert result.exit_code == 0, result.output
+    dest = tmp_path / "hush"
+    assert not [p for p in (dest / ".github").rglob("*") if p.is_file() and "workflows" in str(p)]
+    assert not (dest / ".github/dependabot.yml").exists()
+
+
+def test_resume_refuses_release_assets_the_repo_was_not_created_with(tmp_path, gh):
+    assert runner.invoke(app, ["later", "python"]).exit_code == 0
+    gh["existing"].add("me/later")
+    result = runner.invoke(app, ["later", "--release-assets"])
+    assert result.exit_code == 1
+    assert "a resume never re-renders" in result.output
+
+
+def test_configure_rejects_release_assets(tmp_path, gh):
+    result = runner.invoke(app, ["--configure", "--owner", "acme", "--release-assets"])
+    assert result.exit_code == 1
+    assert "only accepts" in result.output
+
+
+def test_dry_run_reports_release_assets(tmp_path, gh):
+    assert "Release assets attached to releases: no (default)" in (
+        runner.invoke(app, ["p", "--dry-run"]).output
+    )
+    assert "Release assets attached to releases: yes" in (
+        runner.invoke(app, ["p", "--dry-run", "--release-assets"]).output
+    )

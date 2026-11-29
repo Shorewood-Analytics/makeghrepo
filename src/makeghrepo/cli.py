@@ -117,6 +117,7 @@ def _dry_run(
     render: Path | None,
     owner: str | None,
     merge_methods: tuple[str, ...] | None,
+    release_assets: bool,
     render_only: tuple[str | None, ...],
 ) -> None:
     """Print the bootstrap plan without writing files, running commands or using the network.
@@ -163,6 +164,9 @@ def _dry_run(
     typer.echo(f"Owner requested: {owner_text}")
     methods = merge_methods or saved.merge_methods or config.DEFAULT_MERGE_METHODS
     typer.echo(f"Merge methods enabled on a new repository: {', '.join(methods)}")
+    typer.echo(
+        f"Release assets attached to releases: {'yes' if release_assets else 'no (default)'}"
+    )
     typer.echo(f"License requested: {(project_license or ProjectLicense.NONE).value}")
     typer.echo(f"Python library layout: {'yes' if lib else 'no'}")
     typer.echo(
@@ -233,6 +237,14 @@ def main(
             "or all (default: all, or your saved default).",
         ),
     ] = None,
+    release_assets: Annotated[
+        bool,
+        typer.Option(
+            "--release-assets",
+            help="Attach build artifacts (wheels, binaries, tarballs) to releases. "
+            "Off by default: releases are a tag plus generated notes.",
+        ),
+    ] = False,
     configure: Annotated[
         bool,
         typer.Option(
@@ -253,6 +265,7 @@ def main(
             or project_license
             or render
             or dry_run
+            or release_assets
             or any(v is not None for v in (author, description, year))
         ):
             raise fail("--configure only accepts --owner and --merge-methods")
@@ -279,6 +292,7 @@ def main(
             render=render,
             owner=owner,
             merge_methods=merge_methods,
+            release_assets=release_assets,
             render_only=(author, description, year),
         )
         return
@@ -303,6 +317,7 @@ def main(
                 "py_lib": lib,
                 "project_license": (project_license or ProjectLicense.NONE).value,
                 "merge_methods": list(merge_methods or config.DEFAULT_MERGE_METHODS),
+                "release_assets": release_assets,
                 "languages": langs,
             })  # fmt: skip
         except (ValueError, OSError) as exc:
@@ -389,6 +404,11 @@ def main(
                 "a resume never changes them. Re-run without --merge-methods"
             )
         merge_methods = recorded_methods
+        if release_assets and marker.get("release_assets") is not True:
+            raise fail(
+                f"{repo} was created without release assets; a resume never re-renders "
+                "its workflows. Re-run without --release-assets"
+            )
         if private and not marker.get("private"):
             raise fail(f"{repo} was created public; re-run without --private or pick another name")
         want_private = bool(marker.get("private"))
@@ -430,6 +450,7 @@ def main(
             "py_lib": lib,
             "project_license": (project_license or ProjectLicense.NONE).value,
             "merge_methods": list(merge_methods),
+            "release_assets": release_assets,
             "languages": langs,
         })  # fmt: skip
         gitops.init(dest)
@@ -446,6 +467,7 @@ def main(
             "lib": lib,
             "license": (project_license or ProjectLicense.NONE).value,
             "merge_methods": list(merge_methods),
+            "release_assets": release_assets,
             "created_by": f"makeghrepo {_version()}",
         })  # fmt: skip
 
