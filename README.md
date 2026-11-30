@@ -101,6 +101,33 @@ Before the first commit, makeghrepo refuses to commit anything CI would reject: 
 
 On a constrained host (no cooling, a minimal CI runner) set `MAKEGHREPO_SKIP_LOCAL_CHECKS=1` to skip local lint/test/build even for tools that are installed — CI runs the same checks anyway. Lockfiles (`uv.lock`, `package-lock.json`) are still generated locally, since CI and the Dockerfiles depend on them.
 
+## Use as a library
+
+Tools and agents can call the same code from Python. `makeghrepo.plan()` checks a
+request with the command's rules and messages, without network access or writes;
+`render()` writes the same files as `--render`; `create()` runs the same
+bootstrap as the command, including resuming.
+
+```python
+from pathlib import Path
+
+import makeghrepo
+
+plan = makeghrepo.plan("quiet-otter", ["python"], lib=True)  # InvalidInput if rejected
+print(plan.describe())  # the text `makeghrepo quiet-otter python --lib -n` prints
+makeghrepo.render(plan, Path("preview"))  # the files `... --render preview` writes
+```
+
+`makeghrepo.create(plan, log=print)` performs the real run with your `gh` login and
+returns a `Result` (`repo`, `url`, `path`, `private`, `organization`, `languages`,
+`license`, `resumed`, `failed_steps`). Settings that failed are listed in
+`failed_steps` instead of raising; run `create()` again to retry them. Other
+failures raise a `makeghrepo.MakeghrepoError` subclass (`InvalidInput`,
+`MissingTool`, `TargetConflict`, `LocalCheckError`, `GitHubError`) whose text is
+the message the command prints. The library never exits the process.
+Unlike the command line, `plan()` takes the name and languages separately and
+refuses a language word as the name.
+
 ## What it does
 
 1. Renders one copier template (`src/makeghrepo/templates/project/`). The shared base is always included; each language you name adds its own files.

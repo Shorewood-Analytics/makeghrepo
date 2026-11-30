@@ -1,6 +1,7 @@
 {
   "files": [
     "__init__.py",
+    "api.py",
     "cli.py",
     "github.py",
     "gitops.py",
@@ -24,6 +25,7 @@
     "langs/swift.toml",
     "langs/ts.toml",
     "names.py",
+    "py.typed",
     "registry.py",
     "scaffold.py",
     "templates/project/_checks.jinja",
