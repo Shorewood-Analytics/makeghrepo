@@ -74,7 +74,7 @@ class Plan:
     def template_data(self) -> dict[str, object]:
         return {
             "project_name": self.name,
-            "package_name": names.package_name(self.name),
+            "package_name": names.package_name(self.name, python="python" in self.languages),
             "description": self.description,
             "author_name": self.author,
             "github_owner": self.owner,

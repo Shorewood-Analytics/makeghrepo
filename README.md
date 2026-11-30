@@ -52,6 +52,8 @@ word is an error. Flags retain their explicit meanings, including
 (`My Repo` becomes `my-repo`); normalization never selects an action. Piped stdin
 is not a source of commands. Python dispatches the registry's declared actions
 through fixed `match`/`case` branches, then renders with Copier/Jinja.
+Python projects can use a keyword as the repository name. For example, a
+repository and distribution named `class` expose the import package `class_`.
 
 `--render DIR` previews the packaged template offline, without authentication,
 GitHub requests, local checks, or creating a git repository or resume marker.

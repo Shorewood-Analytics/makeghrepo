@@ -14,6 +14,28 @@ from makeghrepo import cli, github, gitops, scaffold
 runner = CliRunner()
 
 
+@pytest.mark.parametrize("lib", [False, True])
+def test_python_keyword_repository_generates_importable_daughter(tmp_path, lib):
+    dest = tmp_path / "output"
+    args = ["class", "python", "--render", str(dest)]
+    if lib:
+        args.append("--lib")
+    rendered = runner.invoke(cli.app, args)
+    assert rendered.exit_code == 0, rendered.output
+    result = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "tests"],
+        cwd=dest,
+        env={**os.environ, "PYTHONPATH": str(dest / "src"), "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"},
+        text=True,
+        capture_output=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    project = tomllib.loads((dest / "pyproject.toml").read_text())["project"]
+    assert project["name"] == "class"
+    assert project.get("scripts", {}) == ({} if lib else {"class": "class_:main"})
+
+
 @pytest.mark.parametrize("license_choice", [None, "none", "MIT"])
 def test_offline_render_preserves_explicit_license_choice(tmp_path, license_choice):
     dest = tmp_path / "output"
