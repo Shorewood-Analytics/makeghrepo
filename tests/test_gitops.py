@@ -1,3 +1,7 @@
+import os
+import shlex
+import sys
+import time
 from pathlib import Path
 
 import gitcli
@@ -120,6 +124,48 @@ def test_remote_main_distinguishes_empty_published_and_unreachable(tmp_path):
     gitcli.git(dest, "remote", "remove", "origin")
     with pytest.raises(gitops.GitError):
         gitops.remote_has_main(dest)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="uses a local POSIX SSH helper")
+def test_remote_main_times_out_and_reaps_stalled_transport(tmp_path, monkeypatch):
+    """A stuck read cannot strand the bootstrap worker or leave an SSH helper running."""
+    import fcntl
+
+    checkout = tmp_path / "checkout"
+    gitcli.init_with_origin(checkout, "git@example.invalid:example/repo.git")
+    transport = tmp_path / "local-ssh"
+    transport.write_text(
+        f"#!{sys.executable}\n"
+        "import fcntl, os, time\n"
+        "with open(os.environ['TEST_TRANSPORT_LOCK'], 'w') as lock:\n"
+        "    fcntl.flock(lock, fcntl.LOCK_EX)\n"
+        "    lock.write('started')\n"
+        "    lock.flush()\n"
+        "    time.sleep(5)\n"
+    )
+    transport.chmod(0o700)
+    lock = tmp_path / "transport.lock"
+    monkeypatch.setenv("TEST_TRANSPORT_LOCK", str(lock))
+    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "ssh")
+    monkeypatch.setenv("GIT_SSH_COMMAND", shlex.quote(str(transport)))
+    monkeypatch.setenv("GIT_SSH_VARIANT", "ssh")
+    monkeypatch.setattr(gitops, "REMOTE_LOOKUP_TIMEOUT", 0.5)
+
+    started = time.monotonic()
+    with pytest.raises(gitops.GitError, match="timed out"):
+        gitops.remote_has_main(checkout)
+    assert time.monotonic() - started < 3
+    assert lock.read_text() == "started"
+    with lock.open() as handle:
+        # Git and its helper receive the same signal; either can exit first.
+        while True:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() - started >= 3:
+                    pytest.fail("SSH helper survived the lookup deadline")
+                time.sleep(0.01)
 
 
 def test_missing_git_raises_a_clean_git_error(tmp_path, monkeypatch):

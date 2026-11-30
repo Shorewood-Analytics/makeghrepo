@@ -3,30 +3,43 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import signal
 import subprocess
+from contextlib import suppress
 from pathlib import Path
 
+REMOTE_LOOKUP_TIMEOUT = 30  # seconds for the read-only remote main probe
 MARKER = "makeghrepo.json"  # lives inside .git, so it is never committed or pushed
 
 
 class GitError(RuntimeError):
-    """A ``git`` invocation failed or could not start.
+    """A ``git`` invocation failed, timed out, or could not start.
 
     ``returncode`` is git's exit status, or None when git never ran (not installed).
     """
 
-    def __init__(self, args: tuple[str, ...], returncode: int | None, stderr: str = "") -> None:
+    def __init__(
+        self,
+        args: tuple[str, ...],
+        returncode: int | None,
+        stderr: str = "",
+        *,
+        timeout: float | None = None,
+    ) -> None:
         self.args_ = args
         self.returncode = returncode
         self.stderr = stderr.strip()
         detail = f": {self.stderr}" if self.stderr else ""
         status = "could not run" if returncode is None else f"exited with {returncode}"
+        if timeout is not None:
+            status = f"timed out after {timeout:g} seconds"
         super().__init__(f"git {' '.join(args)} {status}{detail}")
 
 
 def _git(
-    *args: str, cwd: Path | None = None, check: bool = True
+    *args: str, cwd: Path | None = None, check: bool = True, timeout: float | None = None
 ) -> subprocess.CompletedProcess[str]:
     """Run ``git <args>`` (in ``cwd`` when given) and return the finished process.
 
@@ -35,16 +48,32 @@ def _git(
     in a path or message can never raise.
     """
     command = ["git", *(["-C", str(cwd)] if cwd is not None else []), *args]
+    # A read-only lookup can block in an SSH or credential helper. Give timed
+    # calls their own process group so cancellation also stops those children.
+    separate_group = timeout is not None and os.name == "posix"
     try:
-        proc = subprocess.run(
-            command, capture_output=True, text=True, encoding="utf-8", errors="replace",
-            stdin=subprocess.DEVNULL, check=False,
+        process = subprocess.Popen(
+            command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, encoding="utf-8", errors="replace", start_new_session=separate_group,
         )  # fmt: skip
     except OSError as exc:  # git missing or not executable
         raise GitError(args, None, str(exc)) from exc
-    if check and proc.returncode != 0:
-        raise GitError(args, proc.returncode, proc.stderr)
-    return proc
+    with process:
+        try:
+            stdout, stderr = process.communicate(timeout=timeout)
+        except BaseException as exc:  # interrupted waits must still reap the child
+            if separate_group:
+                with suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGKILL)
+            else:
+                process.kill()
+            process.wait()
+            if isinstance(exc, subprocess.TimeoutExpired):
+                raise GitError(args, process.returncode, timeout=timeout) from exc
+            raise
+    if check and process.returncode != 0:
+        raise GitError(args, process.returncode, stderr)
+    return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
 
 
 # Same pattern as the `repo` job in the generated ci.yml (a test keeps them in sync).
@@ -167,4 +196,5 @@ def remote_has_main(path: Path) -> bool:
     authentication failures and unreachable remotes must stop a configuration
     retry, otherwise it could publish subsequent local commits.
     """
-    return bool(_git("ls-remote", "--heads", "origin", "main", cwd=path).stdout.strip())
+    result = _git("ls-remote", "--heads", "origin", "main", cwd=path, timeout=REMOTE_LOOKUP_TIMEOUT)
+    return bool(result.stdout.strip())
