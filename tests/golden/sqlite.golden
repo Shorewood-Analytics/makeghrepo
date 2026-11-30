@@ -424,14 +424,14 @@ sqlite3 -bail :memory: ".read sqlite/schema.sql"
 @AGENTS.md
 
 ### END
-### FILE README.md exec=0 bytes=723 encoding=utf-8
+### FILE README.md exec=0 bytes=715 encoding=utf-8
 # quiet-otter
 
 a test project
 
 ## Checks
 
-Run these before opening a PR. CI runs the same ones.
+Run these checks locally before opening a PR.
 
 ```sh
 # Your application must open a database and apply the schema. This check uses memory only.

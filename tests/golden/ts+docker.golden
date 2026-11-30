@@ -503,14 +503,14 @@ USER 1000:1000
 CMD ["node", "-e", "import('./src/index.ts').then(m => console.log(m.greeting()))"]
 
 ### END
-### FILE README.md exec=0 bytes=709 encoding=utf-8
+### FILE README.md exec=0 bytes=701 encoding=utf-8
 # quiet-otter
 
 a test project
 
 ## Checks
 
-Run these before opening a PR. CI runs the same ones.
+Run these checks locally before opening a PR.
 
 ```sh
 docker build -t quiet-otter . && docker compose up -d app   # data volume: appdata:/data

@@ -408,7 +408,7 @@ postgres-data/
 extends: ["spectral:oas"]
 
 ### END
-### FILE AGENTS.md exec=0 bytes=552 encoding=utf-8
+### FILE AGENTS.md exec=0 bytes=586 encoding=utf-8
 # quiet-otter
 
 - Agents must work on a branch and open a PR (`gh pr create --fill`); never push directly to `main` or use the owner's bypass, even when authenticated as the owner.
@@ -418,7 +418,7 @@ extends: ["spectral:oas"]
 
 ```sh
 # Validate the OpenAPI contract. Implement the API server separately.
-npx @stoplight/spectral-cli lint openapi.yaml
+npx --yes @stoplight/spectral-cli@6.16.3 lint openapi.yaml --fail-severity=warn
 ```
 
 ### END
@@ -426,18 +426,18 @@ npx @stoplight/spectral-cli lint openapi.yaml
 @AGENTS.md
 
 ### END
-### FILE README.md exec=0 bytes=699 encoding=utf-8
+### FILE README.md exec=0 bytes=725 encoding=utf-8
 # quiet-otter
 
 a test project
 
 ## Checks
 
-Run these before opening a PR. CI runs the same ones.
+Run these checks locally before opening a PR.
 
 ```sh
 # Validate the OpenAPI contract. Implement the API server separately.
-npx @stoplight/spectral-cli lint openapi.yaml
+npx --yes @stoplight/spectral-cli@6.16.3 lint openapi.yaml --fail-severity=warn
 ```
 
 The owner (`someone`) may push their own work directly to `main` without a PR or passing CI. CI still runs after a push; releases retain their CI gates. Force-push, deletion, and merge commits remain blocked for everyone.

@@ -431,14 +431,14 @@ uvx sqlfluff lint sql
 @AGENTS.md
 
 ### END
-### FILE README.md exec=0 bytes=605 encoding=utf-8
+### FILE README.md exec=0 bytes=597 encoding=utf-8
 # quiet-otter
 
 a test project
 
 ## Checks
 
-Run these before opening a PR. CI runs the same ones.
+Run these checks locally before opening a PR.
 
 ```sh
 uvx sqlfluff lint sql

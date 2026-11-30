@@ -1,4 +1,5 @@
 import os
+import shlex
 import subprocess
 import sys
 import tomllib
@@ -151,6 +152,25 @@ def test_sqlite_library_docs_describe_generated_scaffolding(tmp_path):
     schema = (dest / "sqlite/schema.sql").read_text()
     assert "Applied to a fresh database on first" not in schema
     assert "The file lives at" not in schema
+
+
+@pytest.mark.parametrize("private", [False, True])
+def test_api_docs_match_local_registry_checks(tmp_path, private):
+    dest = tmp_path / "output"
+    args = ["sample", "api", "--render", str(dest)]
+    if private:
+        args.append("--private")
+    result = runner.invoke(cli.app, args)
+    assert result.exit_code == 0, result.output
+    expected = [list(command) for command in scaffold.CHECKS["api"]]
+    for filename in ("README.md", "AGENTS.md"):
+        text = (dest / filename).read_text()
+        commands = [shlex.split(line) for line in text.splitlines() if line.startswith("npx ")]
+        assert commands == expected
+    if private:
+        readme = (dest / "README.md").read_text()
+        assert "CI runs the same ones" not in readme
+        assert "GitHub Actions is disabled" in readme
 
 
 @pytest.mark.parametrize("option", ["--author", "--description", "--year"])

@@ -661,14 +661,14 @@ USER 65534:65534
 CMD ["/app/.venv/bin/quiet-otter"]
 
 ### END
-### FILE README.md exec=0 bytes=914 encoding=utf-8
+### FILE README.md exec=0 bytes=906 encoding=utf-8
 # quiet-otter
 
 a test project
 
 ## Checks
 
-Run these before opening a PR. CI runs the same ones.
+Run these checks locally before opening a PR.
 
 ```sh
 uv run ruff format && uv run ruff check && uv run pytest && uv audit --preview-features audit-command
