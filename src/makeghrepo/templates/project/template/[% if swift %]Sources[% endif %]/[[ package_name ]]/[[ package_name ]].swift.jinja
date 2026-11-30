@@ -1,3 +1,33 @@
+/// The library: everything the command line does lives here so it is unit-tested
+/// without launching a subprocess. The executable target only forwards to `run`.
+
+public let version = "dev"  // the release tag is the version; nothing to edit by hand
+
 public func greeting() -> String {
     "Hello from [[ project_name ]]!"
+}
+
+public let usage = """
+    usage: [[ project_name ]] [greet [NAME]] | --version | --help
+
+    commands:
+      greet [NAME]   print a greeting (the default command)
+      --version, -V  print the version
+      --help, -h     print this help
+    """
+
+/// Runs the command line (without the program name). `status` is the process exit
+/// code: 0 on success, 2 for a usage error.
+public func run(_ arguments: [String]) -> (output: String, status: Int32) {
+    switch arguments.first {
+    case nil, "greet":
+        let name = arguments.dropFirst().first
+        return (name.map { "Hello, \($0)!" } ?? greeting(), 0)
+    case "--version", "-V":
+        return ("[[ project_name ]] \(version)", 0)
+    case "--help", "-h", "help":
+        return (usage, 0)
+    case let unknown?:
+        return ("error: unknown command '\(unknown)'\n\n\(usage)", 2)
+    }
 }

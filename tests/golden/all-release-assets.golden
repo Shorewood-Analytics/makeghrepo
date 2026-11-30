@@ -342,7 +342,7 @@ jobs:
         run: gh release create "v$VERSION" dist/* --verify-tag --generate-notes
 
 ### END
-### FILE .github/workflows/ci.yml exec=0 bytes=7107 encoding=utf-8
+### FILE .github/workflows/ci.yml exec=0 bytes=8810 encoding=utf-8
 name: CI
 
 on:
@@ -376,6 +376,14 @@ jobs:
   python:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # `requires-python` is >=3.13. 3.15 (.python-version) runs every check; the older
+        # supported versions run the test suite so the claim is tested, not just declared.
+        python-version: ["3.13", "3.14", "3.15"]
+    env:
+      UV_PYTHON: ${{ matrix.python-version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -385,10 +393,14 @@ jobs:
           enable-cache: true
       - run: uv sync --locked
       - run: uv run ruff format --check
+        if: matrix.python-version == '3.15'
       - run: uv run ruff check --output-format=github
+        if: matrix.python-version == '3.15'
       - run: uv run pytest
       - run: uv audit --locked --preview-features audit-command
+        if: matrix.python-version == '3.15'
       - run: uv build
+        if: matrix.python-version == '3.15'
 
   rust:
     runs-on: ubuntu-latest
@@ -414,6 +426,7 @@ jobs:
           persist-credentials: false
       - run: swift build
       - run: swift test
+      - run: swift run quiet-otter --version
 
   js:
     runs-on: ubuntu-latest
@@ -501,6 +514,25 @@ jobs:
           persist-credentials: false
       - run: docker run --rm -i hadolint/hadolint < Dockerfile
       - run: docker build -t quiet-otter .
+      - name: Compose file is valid
+        run: docker compose config --quiet
+      - name: /data is writable by the image's user
+        run: |
+          set -euo pipefail
+          # A fresh named volume copies /data's owner from the image. Initialise one the way
+          # Compose would, then check a throwaway container sees the same owner the app runs as
+          # (distroless images have no shell, so the app container itself is not used to test).
+          docker volume create smoke-data >/dev/null
+          docker run --rm -v smoke-data:/data quiet-otter >/dev/null || true
+          want="$(docker image inspect quiet-otter --format '{{.Config.User}}')"
+          got="$(docker run --rm -v smoke-data:/data busybox stat -c '%u:%g' /data)"
+          docker volume rm smoke-data >/dev/null
+          test "$got" = "$want" || { echo "::error::/data is owned by $got but the image runs as $want"; exit 1; }
+      - name: Database starts healthy, then everything is torn down
+        run: |
+          set -euo pipefail
+          trap 'docker compose down --volumes --remove-orphans' EXIT
+          docker compose up --detach --wait db
 
   shell:
     runs-on: ubuntu-latest
@@ -869,7 +901,7 @@ postgres-data/
 
 ### END
 ### FILE .python-version exec=0 bytes=5 encoding=utf-8
-3.14
+3.15
 
 ### END
 ### FILE .rubocop.yml exec=0 bytes=119 encoding=utf-8
@@ -901,7 +933,7 @@ capitalisation_policy = lower
 }
 
 ### END
-### FILE AGENTS.md exec=0 bytes=1457 encoding=utf-8
+### FILE AGENTS.md exec=0 bytes=1523 encoding=utf-8
 # quiet-otter
 
 - Agents must work on a branch and open a PR (`gh pr create --fill`); never push directly to `main` or use the owner's bypass, even when authenticated as the owner.
@@ -915,14 +947,14 @@ capitalisation_policy = lower
 ```sh
 uv run ruff format && uv run ruff check && uv run pytest && uv audit --preview-features audit-command
 cargo fmt && cargo clippy --all-targets -- -D warnings && cargo test
-swift build && swift test
+swift build && swift test && swift run quiet-otter --version
 npm run lint && npm test
 npm run lint:css
 cmake -S . -B build && cmake --build build && ctest --test-dir build
 npx @stoplight/spectral-cli lint openapi.yaml
 docker compose up -d db   # local Postgres; migrations in db/migrations run on first start
 uvx sqlfluff lint sql db
-docker build -t quiet-otter . && docker compose up -d app   # data volume: appdata:/data
+docker build -t quiet-otter . && docker compose config --quiet   # then: docker compose up -d && docker compose down -v
 shellcheck scripts/*.sh
 gofmt -l . && go vet ./... && go test ./...
 npm run typecheck && npm run test:ts
@@ -971,13 +1003,18 @@ description = "a test project"
 pedantic = { level = "warn", priority = -1 }
 
 ### END
-### FILE Dockerfile exec=0 bytes=282 encoding=utf-8
-FROM ghcr.io/astral-sh/uv:python3.14-bookworm-slim
+### FILE Dockerfile exec=0 bytes=694 encoding=utf-8
+FROM python:3.15-slim-bookworm
+COPY --from=ghcr.io/astral-sh/uv:0.12.23 /uv /uvx /usr/local/bin/
 WORKDIR /app
-ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy
+# The image's own Python is the interpreter: never download another one here.
+ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never UV_PYTHON_PREFERENCE=only-system
 COPY pyproject.toml uv.lock README.md ./
 COPY src ./src
 RUN uv sync --locked --no-dev
+# Create and hand over /data BEFORE declaring the volume: a fresh named volume copies the
+# directory's owner from the image, and a root-owned one is unwritable by the non-root user.
+RUN mkdir -p /data && chown 65534:65534 /data
 ENV APP_DATA=/data
 VOLUME ["/data"]
 USER 65534:65534
@@ -994,14 +1031,21 @@ gem 'rake', '~> 13.2'
 gem 'rubocop', '~> 1.80', require: false
 
 ### END
-### FILE Package.swift exec=0 bytes=356 encoding=utf-8
+### FILE Package.swift exec=0 bytes=715 encoding=utf-8
 // swift-tools-version: 6.0
 import PackageDescription
 
 let package = Package(
     name: "quiet_otter",
+    // String.contains(_:) (used by the tests) needs macOS 13; SwiftPM's default is 12.
+    platforms: [.macOS(.v13)],
+    products: [
+        .library(name: "quiet_otter", targets: ["quiet_otter"]),
+        .executable(name: "quiet-otter", targets: ["quiet_otterCLI"])
+    ],
     targets: [
         .target(name: "quiet_otter"),
+        .executableTarget(name: "quiet_otterCLI", dependencies: ["quiet_otter"]),
         .testTarget(
             name: "quiet_otterTests",
             dependencies: ["quiet_otter"]
@@ -1011,7 +1055,7 @@ let package = Package(
 )
 
 ### END
-### FILE README.md exec=0 bytes=1402 encoding=utf-8
+### FILE README.md exec=0 bytes=1468 encoding=utf-8
 # quiet-otter
 
 a test project
@@ -1023,14 +1067,14 @@ Run these before opening a PR. CI runs the same ones.
 ```sh
 uv run ruff format && uv run ruff check && uv run pytest && uv audit --preview-features audit-command
 cargo fmt && cargo clippy --all-targets -- -D warnings && cargo test
-swift build && swift test
+swift build && swift test && swift run quiet-otter --version
 npm run lint && npm test
 npm run lint:css
 cmake -S . -B build && cmake --build build && ctest --test-dir build
 npx @stoplight/spectral-cli lint openapi.yaml
 docker compose up -d db   # local Postgres; migrations in db/migrations run on first start
 uvx sqlfluff lint sql db
-docker build -t quiet-otter . && docker compose up -d app   # data volume: appdata:/data
+docker build -t quiet-otter . && docker compose config --quiet   # then: docker compose up -d && docker compose down -v
 shellcheck scripts/*.sh
 gofmt -l . && go vet ./... && go test ./...
 npm run typecheck && npm run test:ts
@@ -1064,13 +1108,56 @@ Please report vulnerabilities privately via
 Do not open public issues for security problems.
 
 ### END
-### FILE Sources/quiet_otter/quiet_otter.swift exec=0 bytes=67 encoding=utf-8
+### FILE Sources/quiet_otter/quiet_otter.swift exec=0 bytes=1162 encoding=utf-8
+/// The library: everything the command line does lives here so it is unit-tested
+/// without launching a subprocess. The executable target only forwards to `run`.
+
+public let version = "dev"  // the release tag is the version; nothing to edit by hand
+
 public func greeting() -> String {
     "Hello from quiet-otter!"
 }
 
+public let usage = """
+    usage: quiet-otter [greet [NAME]] | --version | --help
+
+    commands:
+      greet [NAME]   print a greeting (the default command)
+      --version, -V  print the version
+      --help, -h     print this help
+    """
+
+/// Runs the command line (without the program name). `status` is the process exit
+/// code: 0 on success, 2 for a usage error.
+public func run(_ arguments: [String]) -> (output: String, status: Int32) {
+    switch arguments.first {
+    case nil, "greet":
+        let name = arguments.dropFirst().first
+        return (name.map { "Hello, \($0)!" } ?? greeting(), 0)
+    case "--version", "-V":
+        return ("quiet-otter \(version)", 0)
+    case "--help", "-h", "help":
+        return (usage, 0)
+    case let unknown?:
+        return ("error: unknown command '\(unknown)'\n\n\(usage)", 2)
+    }
+}
+
 ### END
-### FILE SwiftTests/quiet_otterTests/quiet_otterTests.swift exec=0 bytes=117 encoding=utf-8
+### FILE Sources/quiet_otterCLI/main.swift exec=0 bytes=247 encoding=utf-8
+import Foundation
+import quiet_otter
+
+let result = run(Array(CommandLine.arguments.dropFirst()))
+if result.status == 0 {
+    print(result.output)
+} else {
+    FileHandle.standardError.write(Data((result.output + "\n").utf8))
+}
+exit(result.status)
+
+### END
+### FILE SwiftTests/quiet_otterTests/quiet_otterTests.swift exec=0 bytes=754 encoding=utf-8
 import Testing
 @testable import quiet_otter
 
@@ -1078,31 +1165,71 @@ import Testing
     #expect(greeting().contains("quiet-otter"))
 }
 
+@Test func defaultCommandGreets() {
+    #expect(run([]).output == greeting())
+    #expect(run(["greet"]).status == 0)
+}
+
+@Test func greetsByName() {
+    let result = run(["greet", "Ada"])
+    #expect(result.output == "Hello, Ada!")
+    #expect(result.status == 0)
+}
+
+@Test func versionAndHelpSucceed() {
+    #expect(run(["--version"]).output.hasPrefix("quiet-otter "))
+    #expect(run(["--help"]).output == usage)
+    #expect(run(["-h"]).status == 0)
+}
+
+@Test func unknownCommandIsAUsageError() {
+    let result = run(["frobnicate"])
+    #expect(result.status == 2)
+    #expect(result.output.contains("unknown command 'frobnicate'"))
+}
+
 ### END
-### FILE compose.yaml exec=0 bytes=590 encoding=utf-8
+### FILE compose.yaml exec=0 bytes=1407 encoding=utf-8
 # Local development only. Credentials here are not secrets.
+#
+# `name` pins the Compose project so container, network and volume names do not depend on
+# the folder this repo is checked out in (the same repo may live under different paths).
+# Add another container as one more entry under `services`; services on the default
+# network reach each other by service name (for example `db:5432`).
+name: quiet-otter
+
 services:
   app:
     build: .
+    init: true
+    environment:
+      APP_DATA: /data
+      DATABASE_URL: postgresql://app:app@db:5432/app
     volumes:
+      # Named volume, initialised from the image's /data (owned by the app's user).
       - appdata:/data
     depends_on:
       db:
         condition: service_healthy
   db:
     image: postgres:17
+    restart: unless-stopped
     environment:
       POSTGRES_USER: app
       POSTGRES_PASSWORD: app
       POSTGRES_DB: app
     ports:
-      - "127.0.0.1:5432:5432"
+      # Loopback only, on a free host port so several projects can run side by side.
+      # Find it with: docker compose port db 5432
+      - "127.0.0.1::5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+      # Runs only when pgdata is empty (first start); `docker compose down -v` resets it.
       - ./db/migrations:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U app"]
+      test: ["CMD-SHELL", "pg_isready -U app -d app"]
       interval: 2s
+      timeout: 3s
       retries: 15
 
 volumes:
@@ -1243,7 +1370,7 @@ dynamic = ["version"]
 description = "a test project"
 readme = "README.md"
 authors = [{ name = "Test User" }]
-requires-python = ">=3.14"
+requires-python = ">=3.13"
 dependencies = []
 
 [project.scripts]

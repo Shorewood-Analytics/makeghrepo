@@ -148,7 +148,7 @@ Closes #
 <!-- Anything reviewers (human or AI) should know: risks, follow-ups, screenshots. -->
 
 ### END
-### FILE .github/workflows/ci.yml exec=0 bytes=1973 encoding=utf-8
+### FILE .github/workflows/ci.yml exec=0 bytes=2892 encoding=utf-8
 name: CI
 
 on:
@@ -200,6 +200,20 @@ jobs:
           persist-credentials: false
       - run: docker run --rm -i hadolint/hadolint < Dockerfile
       - run: docker build -t quiet-otter .
+      - name: Compose file is valid
+        run: docker compose config --quiet
+      - name: /data is writable by the image's user
+        run: |
+          set -euo pipefail
+          # A fresh named volume copies /data's owner from the image. Initialise one the way
+          # Compose would, then check a throwaway container sees the same owner the app runs as
+          # (distroless images have no shell, so the app container itself is not used to test).
+          docker volume create smoke-data >/dev/null
+          docker run --rm -v smoke-data:/data quiet-otter >/dev/null || true
+          want="$(docker image inspect quiet-otter --format '{{.Config.User}}')"
+          got="$(docker run --rm -v smoke-data:/data busybox stat -c '%u:%g' /data)"
+          docker volume rm smoke-data >/dev/null
+          test "$got" = "$want" || { echo "::error::/data is owned by $got but the image runs as $want"; exit 1; }
 
   # The single required check in the branch ruleset. It passes only if every job above passed.
   ci:
@@ -456,7 +470,7 @@ postgres-data/
 .docker/
 
 ### END
-### FILE AGENTS.md exec=0 bytes=594 encoding=utf-8
+### FILE AGENTS.md exec=0 bytes=625 encoding=utf-8
 # quiet-otter
 
 - Agents must work on a branch and open a PR (`gh pr create --fill`); never push directly to `main` or use the owner's bypass, even when authenticated as the owner.
@@ -466,7 +480,7 @@ postgres-data/
 
 ```sh
 cargo fmt && cargo clippy --all-targets -- -D warnings && cargo test
-docker build -t quiet-otter . && docker compose up -d app   # data volume: appdata:/data
+docker build -t quiet-otter . && docker compose config --quiet   # then: docker compose up -d && docker compose down -v
 ```
 
 ### END
@@ -487,7 +501,7 @@ description = "a test project"
 pedantic = { level = "warn", priority = -1 }
 
 ### END
-### FILE Dockerfile exec=0 bytes=244 encoding=utf-8
+### FILE Dockerfile exec=0 bytes=382 encoding=utf-8
 FROM rust:1-slim-bookworm AS build
 WORKDIR /app
 COPY . .
@@ -495,13 +509,15 @@ RUN cargo build --release
 
 FROM debian:bookworm-slim
 COPY --from=build /app/target/release/quiet-otter /usr/local/bin/app
+# Created and owned before VOLUME so a fresh named volume is writable by the non-root user.
+RUN mkdir -p /data && chown 65534:65534 /data
 ENV APP_DATA=/data
 VOLUME ["/data"]
 USER 65534:65534
 CMD ["app"]
 
 ### END
-### FILE README.md exec=0 bytes=762 encoding=utf-8
+### FILE README.md exec=0 bytes=793 encoding=utf-8
 # quiet-otter
 
 a test project
@@ -512,7 +528,7 @@ Run these before opening a PR. CI runs the same ones.
 
 ```sh
 cargo fmt && cargo clippy --all-targets -- -D warnings && cargo test
-docker build -t quiet-otter . && docker compose up -d app   # data volume: appdata:/data
+docker build -t quiet-otter . && docker compose config --quiet   # then: docker compose up -d && docker compose down -v
 ```
 
 The owner (`someone`) may push their own work directly to `main` without a PR or passing CI. CI still runs after a push; releases retain their CI gates. Force-push and deletion remain blocked for everyone.
@@ -528,12 +544,23 @@ Please report vulnerabilities privately via
 Do not open public issues for security problems.
 
 ### END
-### FILE compose.yaml exec=0 bytes=146 encoding=utf-8
+### FILE compose.yaml exec=0 bytes=636 encoding=utf-8
 # Local development only. Credentials here are not secrets.
+#
+# `name` pins the Compose project so container, network and volume names do not depend on
+# the folder this repo is checked out in (the same repo may live under different paths).
+# Add another container as one more entry under `services`; services on the default
+# network reach each other by service name (for example `db:5432`).
+name: quiet-otter
+
 services:
   app:
     build: .
+    init: true
+    environment:
+      APP_DATA: /data
     volumes:
+      # Named volume, initialised from the image's /data (owned by the app's user).
       - appdata:/data
 
 volumes:

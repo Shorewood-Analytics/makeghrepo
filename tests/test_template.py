@@ -400,6 +400,44 @@ def test_swift_manifest_has_no_trailing_commas(tmp_path):
         assert ",\n        )" not in text and ",\n    ]" not in text
 
 
+def test_python_support_floor_is_313_and_default_interpreter_is_315(tmp_path):
+    dest = render(tmp_path, ["python", "docker"])
+    py = tomllib.loads((dest / "pyproject.toml").read_text())
+    assert py["project"]["requires-python"] == ">=3.13"
+    assert (dest / ".python-version").read_text().strip() == "3.15"
+    assert "FROM python:3.15-" in (dest / "Dockerfile").read_text()
+    ci = yaml.safe_load((dest / ".github/workflows/ci.yml").read_text())
+    assert ci["jobs"]["python"]["strategy"]["matrix"]["python-version"] == ["3.13", "3.14", "3.15"]
+
+
+def test_every_dockerfile_branch_owns_data_before_declaring_the_volume(tmp_path):
+    """A fresh named volume copies /data's owner from the image: it must exist and be owned
+    by the runtime user before VOLUME, or the non-root app cannot write to it."""
+    for lang in (None, "python", "rust", "go", "js", "ts", "ruby", "c"):
+        langs = ["docker"] + ([lang] if lang else [])
+        text = (render(tmp_path / "+".join(langs), langs) / "Dockerfile").read_text()
+        volume = text.index('VOLUME ["/data"]')
+        owned = [text.rfind(marker, 0, volume) for marker in ("chown ", "--chown=")]
+        assert max(owned) != -1, f"{langs}: /data is never given to the runtime user"
+
+
+def test_compose_is_one_named_project_with_a_healthy_database(tmp_path):
+    compose = yaml.safe_load(
+        (render(tmp_path, ["docker", "postgres"]) / "compose.yaml").read_text()
+    )
+    assert compose["name"] == "quiet-otter"
+    assert compose["services"]["app"]["depends_on"]["db"]["condition"] == "service_healthy"
+    assert "healthcheck" in compose["services"]["db"]
+    assert set(compose["volumes"]) == {"appdata", "pgdata"}
+    assert compose["services"]["db"]["ports"] == ["127.0.0.1::5432"]  # loopback, free host port
+
+
+def test_swift_scaffold_ships_a_tested_command_line(tmp_path):
+    text = (render(tmp_path, ["swift"]) / "Package.swift").read_text()
+    assert ".executableTarget" in text and ".executable(" in text
+    assert ".macOS(.v13)" in text  # the tests use String.contains, unavailable on SwiftPM's default
+
+
 CREDENTIAL_VARS = {"GH_TOKEN", "GITHUB_TOKEN", "SSH_AUTH_SOCK", "DBUS_SESSION_BUS_ADDRESS"}
 
 

@@ -263,7 +263,7 @@ postgres-data/
 
 ### END
 ### FILE .python-version exec=0 bytes=5 encoding=utf-8
-3.14
+3.15
 
 ### END
 ### FILE AGENTS.md exec=0 bytes=646 encoding=utf-8
@@ -316,7 +316,7 @@ dynamic = ["version"]
 description = "a test project"
 readme = "README.md"
 authors = [{ name = "Test User" }]
-requires-python = ">=3.14"
+requires-python = ">=3.13"
 dependencies = []
 
 [project.scripts]

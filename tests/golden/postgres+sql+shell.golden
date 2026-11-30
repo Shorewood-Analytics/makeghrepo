@@ -506,23 +506,35 @@ Please report vulnerabilities privately via
 Do not open public issues for security problems.
 
 ### END
-### FILE compose.yaml exec=0 bytes=463 encoding=utf-8
+### FILE compose.yaml exec=0 bytes=1089 encoding=utf-8
 # Local development only. Credentials here are not secrets.
+#
+# `name` pins the Compose project so container, network and volume names do not depend on
+# the folder this repo is checked out in (the same repo may live under different paths).
+# Add another container as one more entry under `services`; services on the default
+# network reach each other by service name (for example `db:5432`).
+name: quiet-otter
+
 services:
   db:
     image: postgres:17
+    restart: unless-stopped
     environment:
       POSTGRES_USER: app
       POSTGRES_PASSWORD: app
       POSTGRES_DB: app
     ports:
-      - "127.0.0.1:5432:5432"
+      # Loopback only, on a free host port so several projects can run side by side.
+      # Find it with: docker compose port db 5432
+      - "127.0.0.1::5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+      # Runs only when pgdata is empty (first start); `docker compose down -v` resets it.
       - ./db/migrations:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U app"]
+      test: ["CMD-SHELL", "pg_isready -U app -d app"]
       interval: 2s
+      timeout: 3s
       retries: 15
 
 volumes:
