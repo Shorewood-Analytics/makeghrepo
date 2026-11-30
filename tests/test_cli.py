@@ -22,6 +22,7 @@ def gh(tmp_path, monkeypatch):
         "calls": [],
         "existing": set(),
         "failed": [],
+        "new_repo": [],
         # Logins the fake GitHub knows besides the authenticated user "me".
         "owner_types": {"acme": "Organization", "someone": "User"},
     }
@@ -41,8 +42,9 @@ def gh(tmp_path, monkeypatch):
 
     monkeypatch.setattr(github, "owner_type", owner_type)
 
-    def configure_all(repo, *, private, push, log, org=False, merge_methods=None):
+    def configure_all(repo, *, private, push, log, org=False, new_repo=True, merge_methods=None):
         state["calls"].append(("configure", repo, private, push is not None, org))
+        state["new_repo"].append(new_repo)
         state["merge_methods"] = merge_methods
         return state["failed"]
 
@@ -187,6 +189,7 @@ def test_name_and_languages(tmp_path, gh):
     assert "pyproject.toml" in tracked and "src/main.cpp" in tracked
     assert gh["calls"][0][:3] == ("create", "me/my-repo", tmp_path / "my-repo")
     assert gh["calls"][1] == ("configure", "me/my-repo", False, True, False)
+    assert gh["new_repo"] == [True]  # a fresh repo gets every merge method
 
 
 def test_no_args_random_name_any_language(tmp_path, gh):
@@ -452,6 +455,7 @@ def test_rerun_resumes_without_rescaffolding(tmp_path, gh):
     assert "resuming" in result.output
     # repo exists on GitHub: no create, just re-apply settings (push since main isn't there)
     assert [c[0] for c in gh["calls"]] == ["configure"]
+    assert gh["new_repo"][-1] is False  # a rerun never widens merge methods
     assert gitcli.out(tmp_path / "again", "rev-list", "--count", "HEAD") == "1"
 
 
@@ -701,10 +705,11 @@ def _saved(**kwargs):
 
 def test_new_repo_enables_every_merge_method_and_records_it(tmp_path, gh):
     assert runner.invoke(app, ["methods"]).exit_code == 0
-    assert gh["merge_methods"] == ("squash", "merge", "rebase")
+    assert gh["merge_methods"] == ("merge", "squash", "rebase")
     assert gitops.read_marker(tmp_path / "methods")["merge_methods"] == [
-        "squash", "merge", "rebase",
+        "merge", "squash", "rebase",
     ]  # fmt: skip
+    assert gh["new_repo"] == [True]
 
 
 def test_merge_methods_flag_and_saved_default(tmp_path, gh):
@@ -714,7 +719,7 @@ def test_merge_methods_flag_and_saved_default(tmp_path, gh):
     assert runner.invoke(app, ["two"]).exit_code == 0
     assert gh["merge_methods"] == ("merge",)
     assert runner.invoke(app, ["three", "--merge-methods", "all"]).exit_code == 0
-    assert gh["merge_methods"] == ("squash", "merge", "rebase")
+    assert gh["merge_methods"] == ("merge", "squash", "rebase")
 
 
 def test_invalid_merge_methods_stop_before_github(tmp_path, gh):
@@ -785,7 +790,7 @@ def test_configure_offers_the_account_and_organizations(tmp_path, gh, monkeypatc
     assert "1. me  (your account)" in result.output
     assert "2. acme" in result.output
     assert "Me" not in result.output.replace("Merge", "")  # own account listed once
-    assert config.load() == config.Config("acme", ("squash", "merge", "rebase"))
+    assert config.load() == config.Config("acme", ("merge", "squash", "rebase"))
 
 
 def test_first_interactive_run_asks_where_repos_should_live(tmp_path, gh, monkeypatch):
@@ -811,19 +816,29 @@ def test_non_interactive_first_run_keeps_the_personal_default(tmp_path, gh):
     assert not config.config_path().exists()
 
 
-def test_resume_legacy_marker_stays_squash_only_and_refuses_a_change(tmp_path, gh):
+def test_resume_of_a_legacy_marker_leaves_merge_settings_alone_and_refuses_a_change(tmp_path, gh):
     assert runner.invoke(app, ["old"]).exit_code == 0
     dest = tmp_path / "old"
     marker = gitops.read_marker(dest)
     del marker["merge_methods"]
     gitops.write_marker(dest, marker)
     gh["existing"].add("me/old")
+    gh["new_repo"].clear()
     result = runner.invoke(app, ["old"])
     assert result.exit_code == 0, result.output
-    assert gh["merge_methods"] == ("squash",)
+    assert gh["new_repo"] == [False]  # the live repo's merge settings are never touched
     result = runner.invoke(app, ["old", "--merge-methods", "all"])
     assert result.exit_code == 1
-    assert "a resume never changes them" in result.output
+    assert "never changed" in result.output
+
+
+def test_resume_never_reapplies_merge_flags_but_keeps_the_recorded_methods(tmp_path, gh):
+    assert runner.invoke(app, ["kept", "--merge-methods", "squash,rebase"]).exit_code == 0
+    gh["existing"].add("me/kept")
+    gh["new_repo"].clear()
+    assert runner.invoke(app, ["kept"]).exit_code == 0
+    assert gh["new_repo"] == [False]  # someone may have narrowed the live repo since; never widen
+    assert gh["merge_methods"] == ("squash", "rebase")  # only used if the ruleset is still missing
 
 
 def test_dry_run_reports_owner_source_and_methods(tmp_path, gh, request):

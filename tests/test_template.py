@@ -86,7 +86,7 @@ def test_owner_push_docs_keep_agents_on_prs(tmp_path, private):
         assert "owner (`someone`)" in readme
         assert "without a PR or passing CI" in readme
         assert "Force-push and deletion remain blocked for everyone." in readme
-        assert "merged by squash, merge, rebase" in readme
+        assert "merged by merge, squash, rebase" in readme
 
 
 def test_readme_states_the_merge_methods_actually_enabled(tmp_path):

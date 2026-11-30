@@ -42,7 +42,7 @@ py_lib:
   default: false
 merge_methods:
   type: yaml
-  default: "[squash, merge, rebase]"
+  default: "[merge, squash, rebase]"
 release_assets:
   type: bool
   default: false

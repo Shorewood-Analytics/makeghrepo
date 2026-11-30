@@ -21,7 +21,7 @@ from pathlib import Path
 
 from makeghrepo import names
 
-MERGE_METHODS = ("squash", "merge", "rebase")
+MERGE_METHODS = ("merge", "squash", "rebase")  # GitHub order, as in the ruleset policy
 # New repositories enable every merge method (roadmap #9). Repositories created before
 # this setting existed were squash-only and keep that until someone reconciles them.
 DEFAULT_MERGE_METHODS: tuple[str, ...] = MERGE_METHODS

@@ -14,12 +14,14 @@ from pathlib import Path
 from typing import Any
 
 from makeghrepo.config import DEFAULT_MERGE_METHODS
+from makeghrepo.config import MERGE_METHODS as MERGE_METHODS_ALL
 
 RULESET_NAME = "protect-main"
 REVIEW_RULESET_NAME = "require-pr-and-ci"
 REQUIRED_CHECK = "ci"  # must match the job name in templates/*/.github/workflows/ci.yml
 GITHUB_ACTIONS_APP_ID = 15368  # only GitHub Actions may satisfy the required check
 LABELS = {"epic": "3E4B9E", "task": "C5DEF5"}
+MERGE_METHODS = MERGE_METHODS_ALL  # every GitHub merge method (roadmap #9)
 
 
 class GhError(RuntimeError):
@@ -203,11 +205,6 @@ def configure_ruleset(repo: str, merge_methods: tuple[str, ...] = DEFAULT_MERGE_
     gate_types = {rule["type"] for rule in review["rules"]}
     if gates.keys() - gate_types:
         raise GhError(f"customized rules in {REVIEW_RULESET_NAME!r}; cannot grant owner bypass")
-    if "merge" in merge_methods and "required_linear_history" in legacy:
-        raise GhError(
-            f"{RULESET_NAME!r} requires linear history, which rejects merge commits; "
-            "remove that rule deliberately before enabling merge commits"
-        )
     for index, default in enumerate(review["rules"]):
         kind = default["type"]
         if kind in legacy and kind in gates and legacy[kind] != gates[kind]:
@@ -284,14 +281,19 @@ def disable_actions(repo: str) -> None:
 
 
 def settings_body(
-    private: bool, merge_methods: tuple[str, ...] = DEFAULT_MERGE_METHODS
+    private: bool,
+    new_repo: bool = True,
+    merge_methods: tuple[str, ...] = DEFAULT_MERGE_METHODS,
 ) -> dict[str, Any]:
+    """Settings for the repo. A new repo enables ``merge_methods`` (every method by default).
+
+    A rerun on a repo that already existed sends no merge-method flags, so a live
+    repo set up squash-only is never silently widened (roadmap #9). The caller passes
+    ``new_repo=True`` on a resume only when the resume marker recorded the methods
+    chosen at creation, so an interrupted first run still converges on that choice.
+    """
     body: dict[str, Any] = {
         "has_wiki": False,
-        # Every method is set explicitly, so a re-run converges on the chosen set.
-        "allow_squash_merge": "squash" in merge_methods,
-        "allow_merge_commit": "merge" in merge_methods,
-        "allow_rebase_merge": "rebase" in merge_methods,
         # Requested either way, but confirmed live (GET after PATCH) that this
         # silently stays false on a Free-plan private repo — there's no
         # ruleset/required-check there for auto-merge to wait on, so GitHub
@@ -304,9 +306,13 @@ def settings_body(
     if "squash" in merge_methods:
         body["squash_merge_commit_title"] = "PR_TITLE"
         body["squash_merge_commit_message"] = "PR_BODY"
-    if "merge" in merge_methods:
-        body["merge_commit_title"] = "PR_TITLE"
-        body["merge_commit_message"] = "PR_BODY"
+    if new_repo:
+        # Every method is set explicitly, so the repo converges on the chosen set.
+        body |= {
+            "allow_squash_merge": "squash" in merge_methods,
+            "allow_merge_commit": "merge" in merge_methods,
+            "allow_rebase_merge": "rebase" in merge_methods,
+        }
     if not private:  # free on public repos; private needs Advanced Security
         body["security_and_analysis"] = {
             "secret_scanning": {"status": "enabled"},
@@ -323,6 +329,7 @@ def configure_all(
     push: Callable[[], object] | None = None,
     log: Callable[[str], None] = print,
     org: bool = False,
+    new_repo: bool = True,
     merge_methods: tuple[str, ...] = DEFAULT_MERGE_METHODS,
 ) -> list[str]:
     """Apply every setting; return the names of failed steps (the rest still run).
@@ -360,7 +367,9 @@ def configure_all(
         # gate — the local smoke test is the only gate left for these repos.
         log("  - private repo: skipping ruleset, secret scanning, vuln reporting (need paid plan)")
 
-    settings_err = run(lambda: api("PATCH", f"repos/{repo}", settings_body(private, merge_methods)))
+    settings_err = run(
+        lambda: api("PATCH", f"repos/{repo}", settings_body(private, new_repo, merge_methods))
+    )
     report("repo settings", settings_err)
     actions_disabled = True  # only meaningful, and only checked below, when private
     if private:

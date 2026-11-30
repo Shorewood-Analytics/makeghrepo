@@ -499,17 +499,25 @@ def main(
             raise fail(str(exc)) from exc
         recorded_methods = marker.get("merge_methods")
         if recorded_methods is None:
-            recorded_methods = config.LEGACY_MERGE_METHODS  # created squash-only
-        try:
-            recorded_methods = config.parse_merge_methods(list(recorded_methods))  # type: ignore[arg-type]
-        except (config.ConfigError, TypeError) as exc:
-            raise fail(f"{dest} has an invalid recorded merge-method list: {exc}") from exc
-        if merge_methods is not None and merge_methods != recorded_methods:
-            raise fail(
-                f"{repo} was created with merge methods {', '.join(recorded_methods)}; "
-                "a resume never changes them. Re-run without --merge-methods"
-            )
-        merge_methods = recorded_methods
+            # Created before methods were recorded: its merge settings are left exactly
+            # as they are on GitHub (a rerun never widens or narrows a live repo).
+            if merge_methods is not None:
+                raise fail(
+                    f"{repo} was created before merge methods were recorded, so its merge "
+                    "settings are never changed. Re-run without --merge-methods"
+                )
+            merge_methods = config.DEFAULT_MERGE_METHODS
+        else:
+            try:
+                recorded_methods = config.parse_merge_methods(list(recorded_methods))  # type: ignore[arg-type]
+            except (config.ConfigError, TypeError) as exc:
+                raise fail(f"{dest} has an invalid recorded merge-method list: {exc}") from exc
+            if merge_methods is not None and merge_methods != recorded_methods:
+                raise fail(
+                    f"{repo} was created with merge methods {', '.join(recorded_methods)}; "
+                    "a resume never changes them. Re-run without --merge-methods"
+                )
+            merge_methods = recorded_methods  # drives the ruleset if it is still missing
         if release_assets and marker.get("release_assets") is not True:
             raise fail(
                 f"{repo} was created without release assets; a resume never re-renders "
@@ -632,7 +640,13 @@ def main(
         ) from exc
     push = None if pushed else lambda: gitops.push_main(dest)
     failed = github.configure_all(
-        repo, private=private, push=push, log=typer.echo, org=org, merge_methods=merge_methods
+        repo,
+        private=private,
+        push=push,
+        log=typer.echo,
+        org=org,
+        new_repo=not on_github,  # merge flags only at creation; a rerun never widens
+        merge_methods=merge_methods,
     )
     typer.echo(f"\nhttps://github.com/{repo}\ncd {dest}")
     if failed:

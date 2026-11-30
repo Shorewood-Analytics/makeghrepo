@@ -6,9 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from makeghrepo import config, github
-
-LEGACY = config.LEGACY_MERGE_METHODS  # fixtures/github_defaults.json is the squash-only policy
+from makeghrepo import github
 
 
 class RulesetAPI:
@@ -51,9 +49,12 @@ class OwnerPushTests(unittest.TestCase):
         self.review = self.defaults["review_ruleset"]
 
     def legacy(self):
+        # A pre-split repo: one ruleset holding history rules (including the
+        # linear-history rule older repos were created with) and the PR/CI gate.
+        linear = [{"type": "required_linear_history"}]
         return {
             **copy.deepcopy(self.history),
-            "rules": copy.deepcopy(self.history["rules"] + self.review["rules"]),
+            "rules": copy.deepcopy(self.history["rules"] + linear + self.review["rules"]),
         }
 
     def test_owner_only_bypass_survives_reruns(self):
@@ -64,12 +65,16 @@ class OwnerPushTests(unittest.TestCase):
                     existing[42] = self.history if mode == "split" else self.legacy()
                 if mode in ("split", "partial"):
                     existing[43] = self.review
+                # A legacy repo keeps its saved linear-history rule (roadmap #9).
+                history = copy.deepcopy(self.history)
+                if mode in ("legacy", "partial"):
+                    history["rules"].append({"type": "required_linear_history"})
                 api = RulesetAPI(existing)
                 with patch.object(github, "api", api):
                     for _ in range(2):
                         api.calls.clear()
-                        github.configure_ruleset("me/r", LEGACY)
-                        assert [c[2] for c in api.writes] == [self.review, self.history]
+                        github.configure_ruleset("me/r")
+                        assert [c[2] for c in api.writes] == [self.review, history]
                         assert {v["name"] for v in api.state.values()} == {
                             "another-rule",
                             "protect-main",
@@ -85,12 +90,12 @@ class OwnerPushTests(unittest.TestCase):
         legacy["rules"].append({"type": "required_signatures"})
         api = RulesetAPI({42: legacy})
         with patch.object(github, "api", api):
-            github.configure_ruleset("me/r", LEGACY)
+            github.configure_ruleset("me/r")
             assert api.writes[0][2]["rules"] == legacy["rules"][3:5]
             assert api.writes[1][2]["rules"] == legacy["rules"][:3] + legacy["rules"][5:]
             assert api.writes[1][2]["bypass_actors"] == []
             expected = copy.deepcopy(api.state)
-            github.configure_ruleset("me/r", LEGACY)
+            github.configure_ruleset("me/r")
             assert api.state == expected
 
     def test_failed_migration_retains_legacy_gate(self):
@@ -102,7 +107,7 @@ class OwnerPushTests(unittest.TestCase):
                     patch.object(github, "api", api),
                     self.assertRaisesRegex(github.GhError, "write rejected"),
                 ):
-                    github.configure_ruleset("me/r", LEGACY)
+                    github.configure_ruleset("me/r")
                 assert api.state[42] == legacy
                 assert len(api.writes) == failure
 
@@ -112,23 +117,16 @@ class OwnerPushTests(unittest.TestCase):
                 existing = {} if mode == "new" else {42: self.legacy()}
                 api = RulesetAPI(existing, owner={"type": "Organization", "login": "me", "id": 9})
                 with patch.object(github, "api", api):
-                    github.configure_ruleset("me/r", LEGACY)
+                    github.configure_ruleset("me/r")
                 review, history = (c[2] for c in api.writes)
                 assert review["name"] == "require-pr-and-ci"
                 assert review["bypass_actors"] == []
                 assert review["rules"] == self.review["rules"]
-                assert history == self.history
+                expected_history = copy.deepcopy(self.history)
+                if mode == "legacy":
+                    expected_history["rules"].append({"type": "required_linear_history"})
+                assert history == expected_history
                 assert not any(c[2]["bypass_actors"] for c in api.writes)
-
-    def test_merge_commits_are_refused_while_legacy_linear_history_is_present(self):
-        # Never silently contradict or weaken a live ruleset: reconcile it deliberately.
-        api = RulesetAPI({42: self.legacy()})
-        with (
-            patch.object(github, "api", api),
-            self.assertRaisesRegex(github.GhError, "linear history"),
-        ):
-            github.configure_ruleset("me/r")  # default methods include merge commits
-        assert not api.writes
 
     def test_organization_repository_with_a_personal_bypass_is_refused(self):
         # A personal repository transferred into an organization still carries the
@@ -138,7 +136,7 @@ class OwnerPushTests(unittest.TestCase):
             patch.object(github, "api", api),
             self.assertRaisesRegex(github.GhError, "customized ruleset"),
         ):
-            github.configure_ruleset("me/r", LEGACY)
+            github.configure_ruleset("me/r")
         assert not api.writes
 
     def test_unverified_owner_never_grants_bypass(self):
@@ -157,7 +155,7 @@ class OwnerPushTests(unittest.TestCase):
                     patch.object(github, "api", api),
                     self.assertRaisesRegex(github.GhError, "verified owner ID"),
                 ):
-                    github.configure_ruleset("me/r", LEGACY)
+                    github.configure_ruleset("me/r")
                 assert not api.writes
 
     def test_ambiguous_policy_refused_before_writes(self):
@@ -190,7 +188,7 @@ class OwnerPushTests(unittest.TestCase):
                     review["rules"].append({"type": "required_signatures"})
                 api = RulesetAPI(existing)
                 with patch.object(github, "api", api), self.assertRaises(github.GhError):
-                    github.configure_ruleset("me/r", LEGACY)
+                    github.configure_ruleset("me/r")
                 assert not api.writes
 
     def test_ruleset_listing_is_paginated(self):
@@ -198,6 +196,6 @@ class OwnerPushTests(unittest.TestCase):
         existing[142] = self.legacy()
         api = RulesetAPI(existing)
         with patch.object(github, "api", api):
-            github.configure_ruleset("me/r", LEGACY)
+            github.configure_ruleset("me/r")
         assert any("page=2" in c[1] for c in api.calls)
         assert api.calls[-1][:2] == ("PUT", "repos/me/r/rulesets/142")

@@ -29,7 +29,7 @@ def test_env_var_selects_the_path(monkeypatch, tmp_path):
 @pytest.mark.parametrize(
     ("raw", "expected"),
     [
-        ("all", ("squash", "merge", "rebase")),
+        ("all", ("merge", "squash", "rebase")),
         ("rebase, squash,squash", ("squash", "rebase")),
         (["merge"], ("merge",)),
     ],

@@ -13,7 +13,7 @@ target, current evidence and remaining scope.
 ## Install
 
 ```sh
-uv tool install git+https://github.com/benpshore/makeghrepo
+uv tool install git+https://github.com/Shorewood-Analytics/makeghrepo
 ```
 
 makeghrepo uses the token `gh` already has: a classic PAT with `repo`, `workflow`
@@ -130,10 +130,14 @@ public; a resume keeps the repository's recorded visibility and refuses a confli
 
 New repositories enable **all three merge methods** (squash, merge commit, rebase).
 `--merge-methods squash,rebase` (or `all`) narrows them for one repo, and the saved
-default applies to every new one. The choice is recorded in the resume marker: a
-resume never changes it, and repos created before this setting stay squash-only.
-Enabling merge commits removes the required-linear-history rule, which would
-otherwise reject them; force-push and deletion stay blocked either way.
+default applies to every new one. The methods are applied only when the repository is
+created: a rerun or resume never sends merge settings, so it cannot re-widen a repo
+someone has since narrowed, and repos that already exist keep their current policy.
+The choice is recorded in the resume marker, which is used only to build the ruleset
+if an interrupted first run never created it, and a resume refuses a conflicting
+`--merge-methods`. Merge commits and linear history are mutually exclusive:
+enabling merge commits (the default) leaves out the required-linear-history rule,
+and a narrowed set without them keeps it. Force-push and deletion stay blocked either way.
 
 `--owner LOGIN` (or `MAKEGHREPO_OWNER`) creates the repository in an organization
 instead of your account. makeghrepo checks the login with the authenticated `gh`
@@ -165,7 +169,7 @@ On a constrained host (no cooling, a minimal CI runner) set `MAKEGHREPO_SKIP_LOC
 2. Runs each language's lint, test and build locally, skipping any tool that isn't installed (CI still runs it). A failed check stops this invocation before its GitHub creation/push steps. The recovery message identifies the target and earlier lookup result; it does not establish whether an earlier attempt published anything. See [effect accounting and recovery](docs/recovery.md).
 3. Runs `git init -b main`, `git add --all`, `git commit -m setup`.
 4. Creates the GitHub repo empty, then configures it:
-   - every merge method enabled by default: squash, merge commit and rebase (choose a subset with `--merge-methods` or in your saved defaults; each method is set explicitly), auto-merge and branch updates on, delete branches after merge, wiki off
+   - every merge method enabled by default: merge commit, squash and rebase (choose a subset with `--merge-methods` or in your saved defaults; each method is set explicitly), auto-merge and branch updates on, delete branches after merge, wiki off. Re-running on an existing repo never widens its merge methods or drops its saved linear-history/squash-only rules (roadmap #9)
    - Dependabot alerts and security fixes
    - public repos: secret scanning, push protection, private vulnerability reporting
    - **pushes `main`**, after public push protection is on or private Actions are disabled
