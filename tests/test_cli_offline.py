@@ -138,6 +138,21 @@ def test_demonstrated_library_command_ignores_stdin(tmp_path):
     assert "not another command" not in result.output
 
 
+def test_sqlite_library_docs_describe_generated_scaffolding(tmp_path):
+    dest = tmp_path / "output"
+    result = runner.invoke(cli.app, ["python", "--lib", "sqlite", "api", "--render", str(dest)])
+    assert result.exit_code == 0, result.output
+    for filename in ("README.md", "AGENTS.md"):
+        documentation = (dest / filename).read_text()
+        assert 'sqlite3 -bail :memory: ".read sqlite/schema.sql"' in documentation
+        assert "Your application must open a database and apply the schema." in documentation
+        assert "Implement the API server separately." in documentation
+        assert "the app opens" not in documentation
+    schema = (dest / "sqlite/schema.sql").read_text()
+    assert "Applied to a fresh database on first" not in schema
+    assert "The file lives at" not in schema
+
+
 @pytest.mark.parametrize("option", ["--author", "--description", "--year"])
 def test_fixed_render_metadata_requires_render(option):
     result = runner.invoke(cli.app, ["sample", option, "test"])

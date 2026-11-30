@@ -145,10 +145,10 @@ Main-push CI runs independently for each run; only superseded PR runs are cancel
 | ruby | `Gemfile` (+ multi-platform `Gemfile.lock`), `Rakefile`, `.rubocop.yml`, `lib/<pkg>.rb`, `test/<pkg>_test.rb`; gems install to `vendor/bundle` | rubocop, minitest via `rake test`; Ruby 3.4 slim Docker runtime |
 | c, cpp, objc, objcpp | one `CMakeLists.txt`, `src/main.{c,cpp,m,mm}` | CMake build with `-Wall -Wextra -Werror`, ctest (macOS runner if ObjC); c/cpp: Debian slim Docker runtime with a Release build, release attaches linux x86_64 binaries with `SHA256SUMS` |
 | go | `go.mod`, `main.go`, `main_test.go` | `go vet`, `go test` (CI adds `gofmt -l` and `-race`); distroless static Docker runtime; release builds linux amd64 + arm64 binaries |
-| api | `openapi.yaml` | Spectral |
+| api | `openapi.yaml` describes the endpoints. Implement the API server separately. | Spectral |
 | postgres | `compose.yaml` (db service, `pgdata` volume), `db/migrations/` | CI applies the migrations to a real Postgres 17 |
 | sql | `sql/`, `.sqlfluff` | sqlfluff (Postgres dialect with `postgres`) |
-| sqlite | `sqlite/schema.sql` (idempotent, WAL, `schema_version`); the app opens `${APP_DATA:-.}/app.db`, on the `appdata` volume with Docker | schema applied to an in-memory database with `sqlite3 -bail` |
+| sqlite | `sqlite/schema.sql` defines the initial schema. Your application must open a database and apply the schema. | schema applied to an in-memory database with `sqlite3 -bail` |
 | docker | `Dockerfile` for your language (non-root, `/data` volume), `compose.yaml` (app service, `appdata` volume), `.dockerignore` | hadolint, `docker build` (CI) |
 | shell | `scripts/hello.sh` | shellcheck |
 

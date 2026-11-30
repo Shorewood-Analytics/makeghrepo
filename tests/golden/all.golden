@@ -901,7 +901,7 @@ capitalisation_policy = lower
 }
 
 ### END
-### FILE AGENTS.md exec=0 bytes=1457 encoding=utf-8
+### FILE AGENTS.md exec=0 bytes=1578 encoding=utf-8
 # quiet-otter
 
 - Agents must work on a branch and open a PR (`gh pr create --fill`); never push directly to `main` or use the owner's bypass, even when authenticated as the owner.
@@ -919,6 +919,7 @@ swift build && swift test
 npm run lint && npm test
 npm run lint:css
 cmake -S . -B build && cmake --build build && ctest --test-dir build
+# Validate the OpenAPI contract. Implement the API server separately.
 npx @stoplight/spectral-cli lint openapi.yaml
 docker compose up -d db   # local Postgres; migrations in db/migrations run on first start
 uvx sqlfluff lint sql db
@@ -927,7 +928,8 @@ shellcheck scripts/*.sh
 gofmt -l . && go vet ./... && go test ./...
 npm run typecheck && npm run test:ts
 bundle exec rubocop && bundle exec rake test
-sqlite3 -bail :memory: ".read sqlite/schema.sql"   # the app opens ${APP_DATA:-.}/app.db
+# Your application must open a database and apply the schema. This check uses memory only.
+sqlite3 -bail :memory: ".read sqlite/schema.sql"
 ```
 
 ### END
@@ -1011,7 +1013,7 @@ let package = Package(
 )
 
 ### END
-### FILE README.md exec=0 bytes=1381 encoding=utf-8
+### FILE README.md exec=0 bytes=1502 encoding=utf-8
 # quiet-otter
 
 a test project
@@ -1027,6 +1029,7 @@ swift build && swift test
 npm run lint && npm test
 npm run lint:css
 cmake -S . -B build && cmake --build build && ctest --test-dir build
+# Validate the OpenAPI contract. Implement the API server separately.
 npx @stoplight/spectral-cli lint openapi.yaml
 docker compose up -d db   # local Postgres; migrations in db/migrations run on first start
 uvx sqlfluff lint sql db
@@ -1035,7 +1038,8 @@ shellcheck scripts/*.sh
 gofmt -l . && go vet ./... && go test ./...
 npm run typecheck && npm run test:ts
 bundle exec rubocop && bundle exec rake test
-sqlite3 -bail :memory: ".read sqlite/schema.sql"   # the app opens ${APP_DATA:-.}/app.db
+# Your application must open a database and apply the schema. This check uses memory only.
+sqlite3 -bail :memory: ".read sqlite/schema.sql"
 ```
 
 The owner (`someone`) may push their own work directly to `main` without a PR or passing CI. CI still runs after a push; releases retain their CI gates. Force-push, deletion, and merge commits remain blocked for everyone.
@@ -1291,10 +1295,9 @@ echo "Hello from quiet-otter!"
 select 1 as ok;
 
 ### END
-### FILE sqlite/schema.sql exec=0 bytes=644 encoding=utf-8
--- Schema for the app's SQLite database. Applied to a fresh database on first
--- start; keep it idempotent. The file lives at ${APP_DATA:-.}/app.db, so with
--- Docker it sits on the appdata volume.
+### FILE sqlite/schema.sql exec=0 bytes=597 encoding=utf-8
+-- Initial SQLite schema. Open the database at your chosen path and run this
+-- script from your application or migration tooling. Keep it idempotent.
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
 

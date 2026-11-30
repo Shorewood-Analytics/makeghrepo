@@ -406,7 +406,7 @@ postgres-data/
 .docker/
 
 ### END
-### FILE AGENTS.md exec=0 bytes=525 encoding=utf-8
+### FILE AGENTS.md exec=0 bytes=576 encoding=utf-8
 # quiet-otter
 
 - Agents must work on a branch and open a PR (`gh pr create --fill`); never push directly to `main` or use the owner's bypass, even when authenticated as the owner.
@@ -415,7 +415,8 @@ postgres-data/
 - Before committing, run:
 
 ```sh
-sqlite3 -bail :memory: ".read sqlite/schema.sql"   # the app opens ${APP_DATA:-.}/app.db
+# Your application must open a database and apply the schema. This check uses memory only.
+sqlite3 -bail :memory: ".read sqlite/schema.sql"
 ```
 
 ### END
@@ -423,7 +424,7 @@ sqlite3 -bail :memory: ".read sqlite/schema.sql"   # the app opens ${APP_DATA:-.
 @AGENTS.md
 
 ### END
-### FILE README.md exec=0 bytes=672 encoding=utf-8
+### FILE README.md exec=0 bytes=723 encoding=utf-8
 # quiet-otter
 
 a test project
@@ -433,7 +434,8 @@ a test project
 Run these before opening a PR. CI runs the same ones.
 
 ```sh
-sqlite3 -bail :memory: ".read sqlite/schema.sql"   # the app opens ${APP_DATA:-.}/app.db
+# Your application must open a database and apply the schema. This check uses memory only.
+sqlite3 -bail :memory: ".read sqlite/schema.sql"
 ```
 
 The owner (`someone`) may push their own work directly to `main` without a PR or passing CI. CI still runs after a push; releases retain their CI gates. Force-push, deletion, and merge commits remain blocked for everyone.
@@ -449,10 +451,9 @@ Please report vulnerabilities privately via
 Do not open public issues for security problems.
 
 ### END
-### FILE sqlite/schema.sql exec=0 bytes=644 encoding=utf-8
--- Schema for the app's SQLite database. Applied to a fresh database on first
--- start; keep it idempotent. The file lives at ${APP_DATA:-.}/app.db, so with
--- Docker it sits on the appdata volume.
+### FILE sqlite/schema.sql exec=0 bytes=597 encoding=utf-8
+-- Initial SQLite schema. Open the database at your chosen path and run this
+-- script from your application or migration tooling. Keep it idempotent.
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
 
