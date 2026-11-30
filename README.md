@@ -106,7 +106,9 @@ Local checks run third-party code: npm packages, pinned `npx`/`uvx` tools, and t
 Local checks also remove `UV_GITHUB_TOKEN` and disable uv dotenv loading. They ignore inherited `UV_ENV_FILE`, `UV_PROJECT`, `UV_NO_PROJECT`, `UV_WORKING_DIR`, and `UV_PROJECT_ENVIRONMENT`, and `UV_ISOLATED`. The latter must not make `uv run --no-sync` bypass the synced project environment. In particular, `UV_NO_PROJECT` must not make later `uv run` checks ignore the project and use an unrelated active `VIRTUAL_ENV`. Normal uv workspace and configuration discovery still apply. The parent environment used by `gh` is unchanged. This policy also covers required lockfile commands when other local checks are skipped; it does not sandbox dependency resolution, installation, or builds.
 
 - ObjC/ObjC++ need macOS.
-- Docker needs a daemon that answers `docker info`.
+- The Docker scaffolder checks the Dockerfile with the local `hadolint` executable.
+  Building images and starting services with `docker compose up --build app` require Docker Engine.
+  With `python --lib docker`, the image runs the generated library's `hello()` via Python.
 - `cargo fmt`/`clippy` need their rustup components.
 
 Before the first commit, makeghrepo refuses to commit anything CI would reject: `.env` files, private keys, databases, OS junk. Rust and Ruby need a project name that starts with a letter.

@@ -1,5 +1,8 @@
+import json
 import os
 import stat
+import subprocess
+import sys
 import time
 import tomllib
 from pathlib import Path
@@ -114,6 +117,27 @@ def test_python_lib_flavor_has_no_console_script(tmp_path):
     assert "[project.scripts]" not in (dest / "pyproject.toml").read_text()
     assert (dest / "src/quiet_otter/py.typed").exists()
     assert "hello()" in (dest / "tests/test_smoke.py").read_text()
+
+
+@pytest.mark.parametrize("package", ["quiet_otter", "class"])
+def test_python_library_docker_command_runs_without_a_console_script(tmp_path, package):
+    dest = render(tmp_path, ["python", "docker"], py_lib=True, package_name=package)
+    command = next(
+        line[4:]
+        for line in (dest / "Dockerfile").read_text().splitlines()
+        if line.startswith("CMD ")
+    )
+    executable, *args = json.loads(command)
+    assert executable == "/app/.venv/bin/python"
+    run = subprocess.run(
+        [sys.executable, *args],
+        env={**os.environ, "PYTHONPATH": str(dest / "src")},
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=10,
+    )
+    assert run.stdout.strip() == "Hello from quiet-otter!"
 
 
 @pytest.mark.parametrize("langs", COMBOS, ids=lambda c: "+".join(c) or "none")
@@ -412,14 +436,10 @@ def test_objc_blocks_the_shared_cmake_checks_off_macos(tmp_path, monkeypatch, sy
     assert any("objc needs Darwin" in line for line in lines) is not runs
 
 
-@pytest.mark.parametrize(("daemon_up", "runs"), [(False, False), (True, True)])
-def test_docker_checks_need_a_reachable_daemon(tmp_path, monkeypatch, daemon_up, runs):
-    calls = _fake_run(monkeypatch, lambda cmd: 0 if daemon_up or cmd != ("docker", "info") else 1)
-    lines = []
-    scaffold.smoke_test(tmp_path, ["docker"], lines.append)
-    assert ("docker", "info") in calls
-    assert (("hadolint", "Dockerfile") in calls) is runs
-    assert any("`docker info` failed" in line for line in lines) is not runs
+def test_docker_smoke_lints_without_a_daemon(tmp_path, monkeypatch):
+    calls = _fake_run(monkeypatch, lambda cmd: int(cmd == ("docker", "info")))
+    scaffold.smoke_test(tmp_path, ["docker"], lambda _: None)
+    assert calls == [("hadolint", "Dockerfile")]
 
 
 def test_npm_installs_skip_lifecycle_scripts():

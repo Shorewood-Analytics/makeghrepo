@@ -8,7 +8,11 @@ RUN uv sync --locked --no-dev
 ENV APP_DATA=/data
 VOLUME ["/data"]
 USER 65534:65534
+[% if py_lib %]
+CMD ["/app/.venv/bin/python", "-c", "import importlib, sys; print(importlib.import_module(sys.argv[1]).hello())", [[ package_name | to_json ]]]
+[% else %]
 CMD ["/app/.venv/bin/[[ project_name ]]"]
+[% endif %]
 [% elif rs %]
 FROM rust:1-slim-bookworm AS build
 WORKDIR /app
