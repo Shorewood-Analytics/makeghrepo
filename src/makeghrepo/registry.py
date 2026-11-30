@@ -21,8 +21,7 @@ adds files instead of editing shared tables and templates. Field meanings (schem
 - ``npm_scripts``/``npm_dev``: what it adds to a shared package.json.
 - ``host_os``: platforms (``platform.system()`` values) its local checks can run
   on; elsewhere they're skipped and CI runs them (e.g. ObjC needs macOS).
-- ``probe``: a command that must succeed before its local checks run (e.g.
-  ``docker info``: the binary can exist while the daemon is unreachable).
+- ``probe``: an optional command that must succeed before a language's local checks run.
 - ``leading_letter``: its toolchain rejects package names that start with a digit.
 - ``requires``/``apps``/``lockfile``/``release``: reserved for later issues.
 """

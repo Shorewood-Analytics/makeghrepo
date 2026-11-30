@@ -461,14 +461,14 @@ endfunction()
 add_program(quiet_otter_cpp src/main.cpp)
 
 ### END
-### FILE README.md exec=0 bytes=655 encoding=utf-8
+### FILE README.md exec=0 bytes=647 encoding=utf-8
 # quiet-otter
 
 a test project
 
 ## Checks
 
-Run these before opening a PR. CI runs the same ones.
+Run these checks locally before opening a PR.
 
 ```sh
 cmake -S . -B build && cmake --build build && ctest --test-dir build

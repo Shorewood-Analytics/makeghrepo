@@ -57,6 +57,18 @@ through fixed `match`/`case` branches, then renders with Copier/Jinja.
 GitHub requests, local checks, or creating a git repository or resume marker.
 It preserves Copier in the Python installation; Copier may inspect local Git
 metadata when Git is available. The destination must be absent or empty.
+The installed CLI passes the packaged project template and registry values to
+Copier. Jinja renders conditional paths, shared includes and filtered values
+using `[[ … ]]` and `[% … %]`, leaving GitHub Actions expressions intact.
+Copier runs with `unsafe=False`. The template declares no tasks, migrations or
+custom Jinja extensions. Generated projects have no Copier answers file or
+template-revision record for `copier update`.
+
+To update an existing project, render the old and new generator versions into
+separate empty directories with identical inputs. Review their diff, then apply
+the desired changes on a branch of the project and run its checks. Preserve
+project-specific edits when resolving conflicts. Revert the update commit to roll back.
+
 Previews use fixed defaults: `quiet-otter` when no name is
 given, owner `someone`, author `Test User`, description `a test project`, and
 year `2026`. For repeatable previews, `--owner`, `--author`, `--description`, and
@@ -94,7 +106,9 @@ Local checks run third-party code: npm packages, pinned `npx`/`uvx` tools, and t
 Local checks also remove `UV_GITHUB_TOKEN` and disable uv dotenv loading. They ignore inherited `UV_ENV_FILE`, `UV_PROJECT`, `UV_NO_PROJECT`, `UV_WORKING_DIR`, and `UV_PROJECT_ENVIRONMENT`, and `UV_ISOLATED`. The latter must not make `uv run --no-sync` bypass the synced project environment. In particular, `UV_NO_PROJECT` must not make later `uv run` checks ignore the project and use an unrelated active `VIRTUAL_ENV`. Normal uv workspace and configuration discovery still apply. The parent environment used by `gh` is unchanged. This policy also covers required lockfile commands when other local checks are skipped; it does not sandbox dependency resolution, installation, or builds.
 
 - ObjC/ObjC++ need macOS.
-- Docker needs a daemon that answers `docker info`.
+- The Docker scaffolder checks the Dockerfile with the local `hadolint` executable.
+  Building images and starting services with `docker compose up --build app` require Docker Engine.
+  With `python --lib docker`, the image runs the generated library's `hello()` via Python.
 - `cargo fmt`/`clippy` need their rustup components.
 
 Before the first commit, makeghrepo refuses to commit anything CI would reject: `.env` files, private keys, databases, OS junk. Rust and Ruby need a project name that starts with a letter.
@@ -140,15 +154,15 @@ Main-push CI runs independently for each run; only superseded PR runs are cancel
 | rust | `Cargo.toml`, `src/main.rs` | `cargo fmt --check`, `clippy -D warnings` (pedantic), `cargo test` |
 | swift | `Package.swift`, `Sources/`, `Tests/` | `swift build`, `swift test` (CI runs them in the pinned `swift:6.4.0-noble` image, so the Ubuntu 26.04 runner change can't break them) |
 | js | `package.json`, `eslint.config.js`, `src/`, `test/` | eslint, `node --test`, `npm audit` (CI) |
-| ts | `tsconfig.json`, `src/index.ts`, `test/index.test.ts` (shares `package.json` with js/css) | `tsc --noEmit`, `node --test` on `.ts` (Node 24 strips types natively); Node Docker runtime; release attaches the `npm pack` tarball |
+| ts | `tsconfig.json`, `src/index.ts`, `test/index.test.ts` (shares `package.json` with js/css) | TypeScript uses `tsc --noEmit` for static checks. With `js`, ESLint checks JavaScript files. `node --test` runs TypeScript tests (Node 24 strips types natively). Node Docker runtime and `npm pack` release tarball. |
 | css | `styles/`, `.stylelintrc.json` | stylelint |
 | ruby | `Gemfile` (+ multi-platform `Gemfile.lock`), `Rakefile`, `.rubocop.yml`, `lib/<pkg>.rb`, `test/<pkg>_test.rb`; gems install to `vendor/bundle` | rubocop, minitest via `rake test`; Ruby 3.4 slim Docker runtime |
 | c, cpp, objc, objcpp | one `CMakeLists.txt`, `src/main.{c,cpp,m,mm}` | CMake build with `-Wall -Wextra -Werror`, ctest (macOS runner if ObjC); c/cpp: Debian slim Docker runtime with a Release build, release attaches linux x86_64 binaries with `SHA256SUMS` |
 | go | `go.mod`, `main.go`, `main_test.go` | `go vet`, `go test` (CI adds `gofmt -l` and `-race`); distroless static Docker runtime; release builds linux amd64 + arm64 binaries |
-| api | `openapi.yaml` | Spectral |
+| api | `openapi.yaml` describes the endpoints. Implement the API server separately. | Spectral |
 | postgres | `compose.yaml` (db service, `pgdata` volume), `db/migrations/` | CI applies the migrations to a real Postgres 17 |
 | sql | `sql/`, `.sqlfluff` | sqlfluff (Postgres dialect with `postgres`) |
-| sqlite | `sqlite/schema.sql` (idempotent, WAL, `schema_version`); the app opens `${APP_DATA:-.}/app.db`, on the `appdata` volume with Docker | schema applied to an in-memory database with `sqlite3 -bail` |
+| sqlite | `sqlite/schema.sql` defines the initial schema. Your application must open a database and apply the schema. | schema applied to an in-memory database with `sqlite3 -bail` |
 | docker | `Dockerfile` for your language (non-root, `/data` volume), `compose.yaml` (app service, `appdata` volume), `.dockerignore` | hadolint, `docker build` (CI) |
 | shell | `scripts/hello.sh` | shellcheck |
 

@@ -439,7 +439,7 @@ postgres-data/
 .docker/
 
 ### END
-### FILE AGENTS.md exec=0 bytes=473 encoding=utf-8
+### FILE AGENTS.md exec=0 bytes=514 encoding=utf-8
 # quiet-otter
 
 - Agents must work on a branch and open a PR (`gh pr create --fill`); never push directly to `main` or use the owner's bypass, even when authenticated as the owner.
@@ -448,6 +448,7 @@ postgres-data/
 - Before committing, run:
 
 ```sh
+# TypeScript uses tsc for static checks.
 npm run typecheck && npm run test:ts
 ```
 
@@ -456,16 +457,17 @@ npm run typecheck && npm run test:ts
 @AGENTS.md
 
 ### END
-### FILE README.md exec=0 bytes=623 encoding=utf-8
+### FILE README.md exec=0 bytes=656 encoding=utf-8
 # quiet-otter
 
 a test project
 
 ## Checks
 
-Run these before opening a PR. CI runs the same ones.
+Run these checks locally before opening a PR.
 
 ```sh
+# TypeScript uses tsc for static checks.
 npm run typecheck && npm run test:ts
 ```
 

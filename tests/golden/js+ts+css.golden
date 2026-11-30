@@ -467,7 +467,7 @@ postgres-data/
 }
 
 ### END
-### FILE AGENTS.md exec=0 bytes=515 encoding=utf-8
+### FILE AGENTS.md exec=0 bytes=588 encoding=utf-8
 # quiet-otter
 
 - Agents must work on a branch and open a PR (`gh pr create --fill`); never push directly to `main` or use the owner's bypass, even when authenticated as the owner.
@@ -478,6 +478,7 @@ postgres-data/
 ```sh
 npm run lint && npm test
 npm run lint:css
+# TypeScript uses tsc for static checks. ESLint checks JavaScript files.
 npm run typecheck && npm run test:ts
 ```
 
@@ -486,18 +487,19 @@ npm run typecheck && npm run test:ts
 @AGENTS.md
 
 ### END
-### FILE README.md exec=0 bytes=665 encoding=utf-8
+### FILE README.md exec=0 bytes=730 encoding=utf-8
 # quiet-otter
 
 a test project
 
 ## Checks
 
-Run these before opening a PR. CI runs the same ones.
+Run these checks locally before opening a PR.
 
 ```sh
 npm run lint && npm test
 npm run lint:css
+# TypeScript uses tsc for static checks. ESLint checks JavaScript files.
 npm run typecheck && npm run test:ts
 ```
 
