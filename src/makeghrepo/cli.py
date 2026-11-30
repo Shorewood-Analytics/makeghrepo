@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
+from dataclasses import replace
 from enum import StrEnum
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
@@ -62,7 +63,34 @@ def _interactive() -> bool:
     return sys.stdin.isatty() and sys.stdout.isatty()
 
 
-def _onboard(owner: str | None, methods: tuple[str, ...] | None) -> config.Config:
+def _existing_dirs(base: Path, layout: str | None, owner: str, name: str) -> list[Path]:
+    """Existing project folders for owner/name under the configured layout.
+
+    A flat legacy folder only counts when its resume marker names this owner and
+    name, so an unrelated folder that happens to share the name is never adopted.
+    """
+    from makeghrepo import gitops
+
+    found = []
+    for path in config.candidate_dirs(base, layout, owner, name):
+        if not path.exists():
+            continue
+        if path == base / name and (layout or config.DEFAULT_LAYOUT) != "flat":
+            marker = gitops.read_marker(path)
+            if not marker or marker.get("owner") != owner or marker.get("name") != name:
+                continue
+        found.append(path)
+    return found
+
+
+def _onboard(
+    owner: str | None,
+    methods: tuple[str, ...] | None,
+    *,
+    base_dir: str | None = None,
+    layout: str | None = None,
+    visibility: str | None = None,
+) -> config.Config:
     """Choose and save the default owner/organization and merge methods.
 
     Asks only when a terminal is attached; otherwise ``--owner`` must be given.
@@ -99,11 +127,29 @@ def _onboard(owner: str | None, methods: tuple[str, ...] | None) -> config.Confi
                     f"Merge methods to enable on new repos ({', '.join(config.MERGE_METHODS)}, "
                     "or all)", default=",".join(methods))  # fmt: skip
                 methods = config.parse_merge_methods(answer)
-        saved = config.Config(owner=owner, merge_methods=methods)
+        saved = replace(
+            current,
+            owner=owner,
+            merge_methods=methods,
+            base_dir=config.parse_base_dir(base_dir) if base_dir else current.base_dir,
+            layout=config.parse_choice(layout, config.LAYOUTS, "layout")
+            if layout
+            else current.layout,
+            visibility=config.parse_choice(visibility, config.VISIBILITIES, "visibility")
+            if visibility
+            else current.visibility,
+        )
         path = config.save(saved)
     except (ValueError, RuntimeError, OSError) as exc:  # includes ConfigError, GhError
         raise fail(str(exc)) from exc
-    typer.echo(f"saved {path}\n  default owner: {owner}\n  merge methods: {', '.join(methods)}")
+    typer.echo(
+        f"saved {path}\n"
+        f"  default owner: {owner}\n"
+        f"  merge methods: {', '.join(methods)}\n"
+        f"  visibility:    {saved.visibility or config.DEFAULT_VISIBILITY}\n"
+        f"  base dir:      {saved.base_dir or config.DEFAULT_BASE_DIR}\n"
+        f"  layout:        {saved.layout or config.DEFAULT_LAYOUT}"
+    )
     return saved
 
 
@@ -111,7 +157,7 @@ def _dry_run(
     raw_name: str | None,
     langs: list[str],
     *,
-    private: bool,
+    private: bool | None,
     lib: bool,
     project_license: ProjectLicense | None,
     render: Path | None,
@@ -134,27 +180,36 @@ def _dry_run(
             names.validate_owner(owner)
         except ValueError as exc:
             raise fail(str(exc)) from exc
-    base_dir = Path(os.environ.get("MAKEGHREPO_DIR", "~/code/GitHub")).expanduser().resolve()
+    try:
+        saved = config.load()
+        env_owner = os.environ.get("MAKEGHREPO_OWNER")
+        plan_owner = names.validate_owner(owner or env_owner or saved.owner or "your-account")
+    except ValueError as exc:  # includes ConfigError
+        raise fail(str(exc)) from exc
+    base_dir = config.base_dir(saved)
+    want_private = private if private is not None else saved.private
     if raw_name is None:
-        name, dest, exists = "random, chosen at creation", base_dir / "<random name>", False
+        name = "random, chosen at creation"
+        dest = config.project_dir(base_dir, saved.layout, plan_owner, "<random name>", want_private)
+        exists = False
     else:
         try:
             name = _project_name(raw_name, langs)
         except ValueError as exc:
             raise fail(str(exc)) from exc
-        dest = base_dir / name
-        exists = dest.exists()
+        dest = config.project_dir(base_dir, saved.layout, plan_owner, name, want_private)
+        exists = any(
+            p.exists() for p in config.candidate_dirs(base_dir, saved.layout, plan_owner, name)
+        )
     typer.echo("Dry run only: no files or directories were written; no network requests were made.")
     typer.echo(f"Project: {name}")
     typer.echo(f"Languages: {', '.join(langs) or 'any language'}")
     typer.echo(f"Destination: {dest}")
     resume_note = "yes (a real run would try to resume it)" if exists else "no"
     typer.echo(f"Destination already exists: {resume_note}")
-    typer.echo(f"Visibility requested: {'private' if private else 'public'}")
-    try:
-        saved = config.load()
-    except config.ConfigError as exc:
-        raise fail(str(exc)) from exc
+    source = "requested" if private is not None else "saved default"
+    typer.echo(f"Visibility {source}: {'private' if want_private else 'public'}")
+    typer.echo(f"Layout: {saved.layout or config.DEFAULT_LAYOUT} under {base_dir}")
     if owner is None and os.environ.get("MAKEGHREPO_OWNER"):
         owner_text = f"{os.environ['MAKEGHREPO_OWNER']} (from $MAKEGHREPO_OWNER)"
     elif owner is None and saved.owner:
@@ -188,7 +243,14 @@ def main(
     words: Annotated[
         list[str] | None, typer.Argument(metavar="[NAME] [LANGUAGE]...", show_default=False)
     ] = None,
-    private: Annotated[bool, typer.Option("--private")] = False,
+    private: Annotated[
+        bool | None,
+        typer.Option(
+            "--private/--public",
+            help="Repository visibility (default: your saved visibility, else public).",
+            show_default=False,
+        ),
+    ] = None,
     lib: Annotated[
         bool,
         typer.Option(
@@ -245,6 +307,27 @@ def main(
             "Off by default: releases are a tag plus generated notes.",
         ),
     ] = False,
+    base_dir_opt: Annotated[
+        str | None,
+        typer.Option("--base-dir", metavar="PATH", help="With --configure: where projects live."),
+    ] = None,
+    layout_opt: Annotated[
+        str | None,
+        typer.Option(
+            "--layout",
+            metavar="LAYOUT",
+            help="With --configure: flat (BASE/NAME), owner (BASE/OWNER/NAME) or "
+            "owner-visibility (BASE/OWNER/public|private/NAME).",
+        ),
+    ] = None,
+    visibility_opt: Annotated[
+        str | None,
+        typer.Option(
+            "--visibility",
+            metavar="public|private",
+            help="With --configure: default visibility for new repos.",
+        ),
+    ] = None,
     configure: Annotated[
         bool,
         typer.Option(
@@ -257,10 +340,13 @@ def main(
     year: Annotated[str | None, typer.Option("--year", hidden=True)] = None,
 ) -> None:
     merge_methods = _parse_methods(merge_methods_opt)
+    settings_given = any(v is not None for v in (base_dir_opt, layout_opt, visibility_opt))
+    if settings_given and not configure:
+        raise fail("--base-dir, --layout and --visibility require --configure")
     if configure:
         if (
             words
-            or private
+            or private is not None
             or lib
             or project_license
             or render
@@ -269,7 +355,13 @@ def main(
             or any(v is not None for v in (author, description, year))
         ):
             raise fail("--configure only accepts --owner and --merge-methods")
-        _onboard(owner, merge_methods)
+        _onboard(
+            owner,
+            merge_methods,
+            base_dir=base_dir_opt,
+            layout=layout_opt,
+            visibility=visibility_opt,
+        )
         return
     try:
         raw_name, langs = inputs.parse_words(list(words or []))
@@ -313,7 +405,7 @@ def main(
                 "github_owner": offline_owner,
                 "github_org": False,  # offline: no lookup, so previews show the personal text
                 "year": year if year is not None else "2026",
-                "private": private,
+                "private": bool(private),
                 "py_lib": lib,
                 "project_license": (project_license or ProjectLicense.NONE).value,
                 "merge_methods": list(merge_methods or config.DEFAULT_MERGE_METHODS),
@@ -331,7 +423,6 @@ def main(
     # GitHub credentials, so these are imported only once a real run starts.
     from makeghrepo import github, gitops
 
-    base_dir = Path(os.environ.get("MAKEGHREPO_DIR", "~/code/GitHub")).expanduser().resolve()
     try:
         # The commit identity is always the authenticated user; the repository
         # owner may instead be an organization that user can create repos in.
@@ -349,6 +440,8 @@ def main(
         owner = names.validate_owner(
             owner or os.environ.get("MAKEGHREPO_OWNER") or saved.owner or user
         )
+        base_dir = config.base_dir(saved)
+        private_new = private if private is not None else saved.private
         org = False
         if owner.lower() != user.lower():
             if github.owner_type(owner) != "Organization":
@@ -361,16 +454,29 @@ def main(
             name = names.validate_name(names.normalize_name(raw_name))
         else:
             name = names.unique_random_name(
-                lambda n: (base_dir / n).exists() or github.repo_exists(f"{owner}/{n}")
+                lambda n: (
+                    any(p.exists() for p in config.candidate_dirs(base_dir, saved.layout, owner, n))
+                    or github.repo_exists(f"{owner}/{n}")
+                )
             )
         repo = f"{owner}/{name}"
-        dest = base_dir / name
-        resume = dest.exists()
+        existing = _existing_dirs(base_dir, saved.layout, owner, name)
+        if len(existing) > 1:
+            raise ValueError(
+                f"{name} exists in more than one place ({', '.join(map(str, existing))}); "
+                "remove or rename one before continuing"
+            )
+        dest = (
+            existing[0]
+            if existing
+            else config.project_dir(base_dir, saved.layout, owner, name, private_new)
+        )
+        resume = bool(existing)
         on_github = github.repo_exists(repo)
     except (ValueError, RuntimeError, FileNotFoundError) as exc:
         raise fail(str(exc)) from exc
 
-    want_private = private
+    want_private = private_new
     if resume:
         # makeghrepo git-inits right after rendering, so a dir without .git isn't ours.
         if not (dest / ".git").is_dir():
@@ -409,8 +515,10 @@ def main(
                 f"{repo} was created without release assets; a resume never re-renders "
                 "its workflows. Re-run without --release-assets"
             )
-        if private and not marker.get("private"):
+        if private is True and not marker.get("private"):
             raise fail(f"{repo} was created public; re-run without --private or pick another name")
+        if private is False and marker.get("private"):
+            raise fail(f"{repo} was created private; re-run without --public or pick another name")
         want_private = bool(marker.get("private"))
         # Older makeghrepo versions always generated MIT, before recording a choice.
         recorded_license = marker.get("license", "MIT")
@@ -446,7 +554,7 @@ def main(
             "author_name": author_name,
             "github_owner": owner,
             "github_org": org,
-            "private": private,
+            "private": want_private,
             "py_lib": lib,
             "project_license": (project_license or ProjectLicense.NONE).value,
             "merge_methods": list(merge_methods),
@@ -462,7 +570,7 @@ def main(
             "schema": 1,
             "name": name,
             "owner": owner,
-            "private": private,
+            "private": want_private,
             "languages": langs,
             "lib": lib,
             "license": (project_license or ProjectLicense.NONE).value,

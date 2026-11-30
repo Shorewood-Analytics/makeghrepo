@@ -110,6 +110,24 @@ resolved as `--owner`, then `MAKEGHREPO_OWNER`, then this file, then your accoun
 On the first run in an interactive terminal with nothing configured, makeghrepo
 asks once; without a terminal it keeps using your account and never prompts.
 
+Where projects live and their default visibility are saved the same way, so no owner
+or path is built into the tool:
+
+```sh
+makeghrepo --configure --owner my-org --visibility public --layout owner
+makeghrepo --configure --owner my-org --base-dir ~/work/GitHub   # default: ~/code/GitHub
+makeghrepo quiet-otter --private    # or --public: overrides the saved visibility once
+```
+
+`--layout` is `flat` (`BASE/NAME`, the default), `owner` (`BASE/OWNER/NAME`) or
+`owner-visibility` (`BASE/OWNER/public|private/NAME`). The base directory is
+`MAKEGHREPO_DIR`, then the saved `base_dir`, then `~/code/GitHub`. Choosing a layout
+never moves anything: a project this tool created in the flat location is still found
+and resumed in place (only if its resume marker names the same owner and name), and a
+project present in two places is refused rather than guessed at. Visibility defaults to
+public; a resume keeps the repository's recorded visibility and refuses a conflicting
+`--private` or `--public`.
+
 New repositories enable **all three merge methods** (squash, merge commit, rebase).
 `--merge-methods squash,rebase` (or `all`) narrows them for one repo, and the saved
 default applies to every new one. The choice is recorded in the resume marker: a

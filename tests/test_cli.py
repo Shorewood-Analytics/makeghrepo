@@ -887,3 +887,115 @@ def test_dry_run_reports_release_assets(tmp_path, gh):
     assert "Release assets attached to releases: yes" in (
         runner.invoke(app, ["p", "--dry-run", "--release-assets"]).output
     )
+
+
+# ---- where projects live, and default visibility ----
+
+
+def test_layout_owner_puts_projects_under_the_owner_folder(tmp_path, gh):
+    _saved(owner="acme", layout="owner")
+    assert runner.invoke(app, ["thing"]).exit_code == 0
+    assert (tmp_path / "acme" / "thing" / ".git").is_dir()
+    assert not (tmp_path / "thing").exists()
+
+
+def test_layout_owner_visibility_splits_public_and_private(tmp_path, gh):
+    _saved(owner="acme", layout="owner-visibility")
+    assert runner.invoke(app, ["pub"]).exit_code == 0
+    assert runner.invoke(app, ["priv", "--private"]).exit_code == 0
+    assert (tmp_path / "acme" / "public" / "pub" / ".git").is_dir()
+    assert (tmp_path / "acme" / "private" / "priv" / ".git").is_dir()
+
+
+def test_saved_base_dir_is_used_when_the_env_var_is_not_set(tmp_path, gh, monkeypatch):
+    monkeypatch.delenv("MAKEGHREPO_DIR")
+    _saved(base_dir=str(tmp_path / "elsewhere"))
+    assert runner.invoke(app, ["moved"]).exit_code == 0
+    assert (tmp_path / "elsewhere" / "moved" / ".git").is_dir()
+
+
+def test_saved_visibility_default_and_explicit_overrides(tmp_path, gh):
+    _saved(visibility="private")
+    assert runner.invoke(app, ["quiet"]).exit_code == 0
+    assert gitops.read_marker(tmp_path / "quiet")["private"] is True
+    assert runner.invoke(app, ["loud", "--public"]).exit_code == 0
+    assert gitops.read_marker(tmp_path / "loud")["private"] is False
+    _saved(visibility="public")
+    assert runner.invoke(app, ["plain"]).exit_code == 0
+    assert gitops.read_marker(tmp_path / "plain")["private"] is False
+
+
+def test_legacy_flat_project_is_resumed_in_place_after_choosing_a_layout(tmp_path, gh):
+    assert runner.invoke(app, ["old", "--owner", "acme"]).exit_code == 0  # flat, no config
+    gh["existing"].add("acme/old")
+    _saved(owner="acme", layout="owner")
+    result = runner.invoke(app, ["old"])
+    assert result.exit_code == 0, result.output
+    assert "resuming" in result.output
+    assert str(tmp_path / "old") in result.output
+    assert not (tmp_path / "acme").exists()  # nothing was moved or duplicated
+
+
+def test_unrelated_flat_folder_is_not_adopted_by_a_non_flat_layout(tmp_path, gh):
+    (tmp_path / "pdf").mkdir()
+    (tmp_path / "pdf" / "notes.txt").write_text("someone else's work")
+    _saved(owner="acme", layout="owner")
+    assert runner.invoke(app, ["pdf"]).exit_code == 0
+    assert (tmp_path / "acme" / "pdf" / ".git").is_dir()
+    assert (tmp_path / "pdf" / "notes.txt").read_text() == "someone else's work"
+
+
+def test_a_project_in_two_places_is_refused(tmp_path, gh):
+    assert runner.invoke(app, ["twin", "--owner", "acme"]).exit_code == 0
+    gh["existing"].add("acme/twin")
+    (tmp_path / "acme" / "twin").mkdir(parents=True)
+    _saved(owner="acme", layout="owner")
+    result = runner.invoke(app, ["twin"])
+    assert result.exit_code == 1
+    assert "more than one place" in result.output
+
+
+def test_resume_refuses_a_public_flag_on_a_private_project(tmp_path, gh):
+    assert runner.invoke(app, ["hid", "--private"]).exit_code == 0
+    gh["existing"].add("me/hid")
+    result = runner.invoke(app, ["hid", "--public"])
+    assert result.exit_code == 1
+    assert "created private" in result.output
+
+
+def test_configure_saves_location_settings_and_keeps_the_rest(tmp_path, gh):
+    from makeghrepo import config
+
+    _saved(merge_methods=("squash",))
+    result = runner.invoke(
+        app,
+        ["--configure", "--owner", "acme", "--layout", "owner", "--visibility", "public",
+         "--base-dir", str(tmp_path / "gh")],
+    )  # fmt: skip
+    assert result.exit_code == 0, result.output
+    assert config.load() == config.Config(
+        "acme", ("squash",), str(tmp_path / "gh"), "owner", "public"
+    )
+
+
+@pytest.mark.parametrize("flag", [["--layout", "owner"], ["--visibility", "private"]])
+def test_location_flags_require_configure(tmp_path, gh, flag):
+    result = runner.invoke(app, ["thing", *flag])
+    assert result.exit_code == 1
+    assert "require --configure" in result.output
+
+
+def test_configure_rejects_a_bad_layout(tmp_path, gh):
+    result = runner.invoke(app, ["--configure", "--owner", "acme", "--layout", "sideways"])
+    assert result.exit_code == 1
+    assert "invalid layout" in result.output
+
+
+def test_dry_run_shows_the_resolved_location_and_visibility(tmp_path, gh):
+    _saved(owner="acme", layout="owner-visibility", visibility="private")
+    out = runner.invoke(app, ["plan", "-n"]).output
+    assert str(tmp_path / "acme" / "private" / "plan") in out
+    assert "Visibility saved default: private" in out
+    out = runner.invoke(app, ["plan", "-n", "--public"]).output
+    assert str(tmp_path / "acme" / "public" / "plan") in out
+    assert "Visibility requested: public" in out
