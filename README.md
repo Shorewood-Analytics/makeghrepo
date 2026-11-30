@@ -140,7 +140,7 @@ Main-push CI runs independently for each run; only superseded PR runs are cancel
 | rust | `Cargo.toml`, `src/main.rs` | `cargo fmt --check`, `clippy -D warnings` (pedantic), `cargo test` |
 | swift | `Package.swift`, `Sources/`, `Tests/` | `swift build`, `swift test` (CI runs them in the pinned `swift:6.4.0-noble` image, so the Ubuntu 26.04 runner change can't break them) |
 | js | `package.json`, `eslint.config.js`, `src/`, `test/` | eslint, `node --test`, `npm audit` (CI) |
-| ts | `tsconfig.json`, `src/index.ts`, `test/index.test.ts` (shares `package.json` with js/css) | `tsc --noEmit`, `node --test` on `.ts` (Node 24 strips types natively); Node Docker runtime; release attaches the `npm pack` tarball |
+| ts | `tsconfig.json`, `src/index.ts`, `test/index.test.ts` (shares `package.json` with js/css) | TypeScript uses `tsc --noEmit` for static checks. With `js`, ESLint checks JavaScript files. `node --test` runs TypeScript tests (Node 24 strips types natively). Node Docker runtime and `npm pack` release tarball. |
 | css | `styles/`, `.stylelintrc.json` | stylelint |
 | ruby | `Gemfile` (+ multi-platform `Gemfile.lock`), `Rakefile`, `.rubocop.yml`, `lib/<pkg>.rb`, `test/<pkg>_test.rb`; gems install to `vendor/bundle` | rubocop, minitest via `rake test`; Ruby 3.4 slim Docker runtime |
 | c, cpp, objc, objcpp | one `CMakeLists.txt`, `src/main.{c,cpp,m,mm}` | CMake build with `-Wall -Wextra -Werror`, ctest (macOS runner if ObjC); c/cpp: Debian slim Docker runtime with a Release build, release attaches linux x86_64 binaries with `SHA256SUMS` |

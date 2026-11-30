@@ -173,6 +173,17 @@ def test_api_docs_match_local_registry_checks(tmp_path, private):
         assert "GitHub Actions is disabled" in readme
 
 
+@pytest.mark.parametrize("languages", [["ts"], ["js", "ts", "css"]])
+def test_typescript_docs_identify_the_static_checker(tmp_path, languages):
+    dest = tmp_path / "output"
+    result = runner.invoke(cli.app, ["sample", *languages, "--render", str(dest)])
+    assert result.exit_code == 0, result.output
+    for filename in ("README.md", "AGENTS.md"):
+        text = (dest / filename).read_text()
+        assert "TypeScript uses tsc for static checks." in text
+        assert ("ESLint checks JavaScript files." in text) == ("js" in languages)
+
+
 @pytest.mark.parametrize("option", ["--author", "--description", "--year"])
 def test_fixed_render_metadata_requires_render(option):
     result = runner.invoke(cli.app, ["sample", option, "test"])
