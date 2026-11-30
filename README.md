@@ -57,6 +57,18 @@ through fixed `match`/`case` branches, then renders with Copier/Jinja.
 GitHub requests, local checks, or creating a git repository or resume marker.
 It preserves Copier in the Python installation; Copier may inspect local Git
 metadata when Git is available. The destination must be absent or empty.
+The installed CLI passes the packaged project template and registry values to
+Copier. Jinja renders conditional paths, shared includes and filtered values
+using `[[ … ]]` and `[% … %]`, leaving GitHub Actions expressions intact.
+Copier runs with `unsafe=False`. The template declares no tasks, migrations or
+custom Jinja extensions. Generated projects have no Copier answers file or
+template-revision record for `copier update`.
+
+To update an existing project, render the old and new generator versions into
+separate empty directories with identical inputs. Review their diff, then apply
+the desired changes on a branch of the project and run its checks. Preserve
+project-specific edits when resolving conflicts. Revert the update commit to roll back.
+
 Previews use fixed defaults: `quiet-otter` when no name is
 given, owner `someone`, author `Test User`, description `a test project`, and
 year `2026`. For repeatable previews, `--owner`, `--author`, `--description`, and

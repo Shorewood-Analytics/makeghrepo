@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 import platform
+import pstats
 import re
 import stat
 import subprocess
@@ -198,6 +199,16 @@ def offline_env(root: Path, env: dict[str, str]) -> tuple[dict[str, str], Path]:
     return {**env, "PATH": str(bin_dir) + os.pathsep + env["PATH"]}, sentinel
 
 
+def check_renderer_calls(python: Path, args: list, env: dict, profile: Path) -> None:
+    """Exercise the installed entry script and verify which engines actually rendered it."""
+    run([python, "-I", "-m", "cProfile", "-o", profile, *args], env=env, timeout=60)
+    calls = {(Path(file).parent.name, func) for file, _, func in pstats.Stats(str(profile)).stats}
+    require(
+        {("copier", "run_copy"), ("jinja2", "render")} <= calls,
+        "installed renderer did not call Copier and Jinja",
+    )
+
+
 def check_installed_tools(tools: dict[str, Path], version: str, root: Path, env: dict) -> dict:
     offline, sentinel = offline_env(root, env)
     for name, binary in tools.items():
@@ -233,7 +244,12 @@ def check_installed_tools(tools: dict[str, Path], version: str, root: Path, env:
                 args.append("--lib")
             if license_choice is not None:
                 args += ["--license", license_choice]
-            run(args, env=offline, timeout=60)
+            if case == "npm-api":
+                # The console script lives next to its installed tool environment's Python.
+                python = binary.resolve().with_name("python")
+                check_renderer_calls(python, args, offline, root / f"{name}-renderer.stats")
+            else:
+                run(args, env=offline, timeout=60)
             require(not sentinel.exists(), f"{name} contacted gh during an offline command")
             check_license(dest, license_choice)
             outputs.append(dest)
