@@ -1,5 +1,6 @@
 """Checks for the acceptance harness's artifact and renderer comparisons."""
 
+import hashlib
 import json
 import runpy
 import shutil
@@ -9,6 +10,22 @@ from pathlib import Path
 import pytest
 
 CHECK = runpy.run_path(str(Path(__file__).parents[1] / "scripts/distribution-check"))
+
+
+def test_native_checksum_rejects_changed_bytes_and_unexpected_paths(tmp_path):
+    binary = tmp_path / "makeghrepo-target"
+    binary.write_bytes(b"native fixture")
+    digest = hashlib.sha256(binary.read_bytes()).hexdigest()
+    checksum = tmp_path / "binary.sha256"
+    checksum.write_text(f"{digest}  {binary.name}\n")
+    assert CHECK["verify_checksum"](binary, checksum) == digest
+    binary.write_bytes(b"changed")
+    with pytest.raises(RuntimeError, match="checksum mismatch"):
+        CHECK["verify_checksum"](binary, checksum)
+    for text in (f"{digest}  ../{binary.name}\n", f"{digest}  {binary.name}\nextra\n"):
+        checksum.write_text(text)
+        with pytest.raises(RuntimeError, match="invalid native checksum manifest"):
+            CHECK["verify_checksum"](binary, checksum)
 
 
 @pytest.mark.parametrize("change", ["content", "name", "executable", "extra", "symlink", "git"])

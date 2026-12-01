@@ -108,3 +108,6 @@ Desktop.ini
 # ---- AI tooling (local-only settings) ----
 .claude/settings.local.json
 .claude/.cc-writes/
+
+# Native CLI build
+/target/

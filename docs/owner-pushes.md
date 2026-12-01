@@ -78,9 +78,7 @@ Installing or merging this code does **not** update live rules. After review and
 approval of the policy change, upgrade the existing uv tool installation and
 rerun `makeghrepo NAME` for a project it created. A rerun reapplies configuration
 but never pushes subsequent local commits. A failed remote-branch lookup stops
-the rerun before configuration or a push; restore access and retry. Copier is
-retained. The parked Rust implementation (`rust` branch, #150) used the same
-policy contract.
+the rerun before configuration or a push; restore access and retry. The native API CLI and Python CLI both test their ruleset bodies against the shared policy fixture.
 
 Migration creates or updates `require-pr-and-ci` before removing PR/CI rules from
 `protect-main`. Extra checks and PR parameters are copied intact, and unrelated

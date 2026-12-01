@@ -168,7 +168,7 @@ Stable source retains PR178's CLI reporting correction and regression tests; it
 is not identical to main. Stable rendering/templates, Rust, golden files, root
 packaging/lock and release workflows are unchanged from the inspected main.
 The source manifest, installed distributions and producer remain required CI
-gates; the Rust renderer is parked on the `rust` branch (#150). Passing historical or local fixture runs alone does not
+gates. The Rust renderer was parked at that checkpoint (#150). Passing historical or local fixture runs alone does not
 establish that this combined tree passes them.
 
 Existing upstream CI was independently re-read through GitHub: PR175's

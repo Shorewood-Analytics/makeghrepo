@@ -24,8 +24,7 @@ cleanup, create credentials, release, deploy or enable actual merges.
 ## Current evidence and integration boundaries
 
 The inspected baseline already contains a shared TOML language registry, Copier
-templates, Python and Rust renderers (Rust is now parked on the `rust` branch,
-#150), Docker branches, offline `--render`, resume
+templates, Python and Rust renderers, Docker branches, offline `--render`, resume
 markers, a full-stack golden fixture, native distribution checks, release templates,
 issue templates, and Spotlight ignores. The existing CLI does not expose an
 `--all` macro in this baseline; its all-stack *fixture* is distinct from that CLI
@@ -58,6 +57,12 @@ These are integration inputs, not changes silently merged into this checkpoint.
 Reinspect their current heads and tests before integration. Beta shares baseline
 registry/templates without editing them; stable rendered output must stay
 unchanged. Its separate workflow orchestration is not a claim of execution parity.
+
+The native migration restores the renderer preserved in #150 and implements
+GitHub.com REST/GraphQL bootstrap on this branch. Its acceptance gates exercise
+renderer parity, offline planning, personal/organization creation and recovery
+with real local Git. Hosted platform results and release publication are separate
+from these fixture checks. The beta cloud path keeps its own acceptance gates.
 
 ## Numbered requirements
 

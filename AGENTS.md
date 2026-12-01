@@ -7,6 +7,6 @@
 - Read `docs/roadmap.md` before extending the platform. Preserve its numbered requirements and distinguish implemented, unmerged, unverified and future work.
 - Stable Python lives in `src/makeghrepo` and the isolated experimental distribution in `beta`. Do not expose beta entrypoints from the stable distribution or replace an installed stable uv tool.
 - Language/module descriptions live in `src/makeghrepo/langs/*.toml`; shared Copier/Jinja templates live in `src/makeghrepo/templates/project`. Golden snapshots pin rendered file names, bytes and executable bits. The beta execution planner is separate; that does not establish orchestration parity.
-- The Rust implementation is parked on the `rust` branch (see #150). Python still generates Rust daughter projects: keep `langs/rust.toml` and the Rust templates.
+- The native CLI builds from the root Cargo manifest and `rust/src`. It embeds the shared registry and templates. Use `cargo test --locked` for golden parity and `scripts/native-api-check` with the built binary for loopback API/bootstrap acceptance.
 - Every beta operation must pass the shared planner before effects. Read `docs/recovery.md`; report exact targets and uncertain effects without claiming that an error proves nothing was published.
 - Use the existing PRs as integration inputs, with owned checkpoint branches and normal protected-branch review. Never grant owner bypass, enable real auto-merges, release or delete real daughters as part of development tests.
