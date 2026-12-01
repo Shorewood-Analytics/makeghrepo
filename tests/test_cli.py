@@ -901,8 +901,10 @@ def test_resume_refuses_release_assets_the_repo_was_not_created_with(tmp_path, g
     assert "a resume never re-renders" in result.output
 
 
-def test_configure_rejects_release_assets(tmp_path, gh):
-    result = runner.invoke(app, ["--configure", "--owner", "acme", "--release-assets"])
+@pytest.mark.parametrize("flag", ["--release-assets", "--no-ci", "--no-pr"])
+def test_configure_rejects_creation_only_options(gh, flag):
+    result = runner.invoke(app, ["--configure", "--owner", "acme", flag])
+    assert not Path(os.environ["MAKEGHREPO_CONFIG"]).exists()
     assert result.exit_code == 1
     assert "only accepts" in result.output
 

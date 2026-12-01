@@ -402,9 +402,14 @@ def main(
             or render
             or dry_run
             or release_assets
+            or no_ci
+            or no_pr
             or any(v is not None for v in (author, description, year))
         ):
-            raise fail("--configure only accepts --owner and --merge-methods")
+            raise fail(
+                "--configure only accepts --owner, --merge-methods, --base-dir, "
+                "--layout and --visibility"
+            )
         _onboard(
             owner,
             merge_methods,
