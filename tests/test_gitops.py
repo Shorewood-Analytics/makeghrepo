@@ -80,6 +80,10 @@ def test_read_marker_rejects_anything_but_a_valid_schema_1_marker(tmp_path, cont
         (".DS_Store", True),
         ("src/main.py", False),
         ("docs/keynote.md", False),
+        ("ünïcode/.env", True),
+        ("x/credentials.json", True),
+        ("db.sqlite-wal", True),
+        (".netrc", True),
     ],
 )
 def test_junk_files(name, junk):
@@ -98,7 +102,7 @@ def test_commit_refuses_junk_and_keeps_nothing_committed(tmp_path):
 def test_junk_pattern_matches_the_generated_ci_check():
     workflows = Path(gitops.__file__).parent / "templates/project/template/.github/workflows"
     ci = workflows / "[% if not private %]ci.yml[% endif %].jinja"
-    assert f"grep -Ei '{gitops.JUNK_PATTERN}'" in ci.read_text()
+    assert f"grep -zEi '{gitops.JUNK_PATTERN}'" in ci.read_text()
 
 
 def test_remote_main_distinguishes_empty_published_and_unreachable(tmp_path):

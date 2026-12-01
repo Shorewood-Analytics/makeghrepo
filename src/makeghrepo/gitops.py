@@ -48,7 +48,10 @@ def _git(
 
 
 # Same pattern as the `repo` job in the generated ci.yml (a test keeps them in sync).
-JUNK_PATTERN = r"(^|/)(\.DS_Store|\.env(\..+)?|[^/]+\.(db|sqlite3?|duckdb|pem|key|p12|pfx))$"
+JUNK_PATTERN = (
+    r"(^|/)(\.DS_Store|\.env(\..+)?|\.netrc|credentials\.json|secrets\.[^/]+|[^/]+\.((db|sqlite3?)"
+    r"(-journal|-wal|-shm)?|duckdb(\.wal)?|mdb|accdb|dump|pgdump|pem|key|p12|pfx))$"
+)
 _JUNK = re.compile(JUNK_PATTERN, re.IGNORECASE)
 
 
