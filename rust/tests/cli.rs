@@ -150,6 +150,8 @@ fn repository_names_and_github_commands_coexist() {
     for args in [
         vec!["pr", "open", "--help"],
         vec!["github", "pr", "open", "--help"],
+        vec!["pr", "help", "open"],
+        vec!["github", "help", "pr", "open"],
     ] {
         let output = binary().args(args).env("PATH", "").output().unwrap();
         assert!(output.status.success());

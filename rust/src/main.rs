@@ -429,7 +429,7 @@ fn dispatch() -> Result<ExitCode, String> {
     let word = |i: usize| args.get(i).and_then(|w| w.to_str());
     // An action verb is never a valid language. Keep 'pr', 'branch' and
     // 'github' available as ordinary positional names (e.g. 'pr rust').
-    let help = |w: Option<&str>| matches!(w, Some("-h" | "--help"));
+    let help = |w: Option<&str>| matches!(w, Some("help" | "-h" | "--help"));
     let groups = GithubCli::command();
     let namespace = word(1) == Some("github")
         && (word(2).is_some_and(|g| groups.find_subcommand(g).is_some()) || help(word(2)));
