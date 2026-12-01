@@ -342,6 +342,14 @@ fn run(cli: Cli, langs: &[Lang]) -> Result<ExitCode, String> {
     if cli.completion.run()? {
         return Ok(ExitCode::SUCCESS);
     }
+    // A conflicting positional can suppress a clap "requires" relationship.
+    // Validate mode switches before a mismatched invocation can reach bootstrap.
+    if cli.available && !cli.random_name {
+        return Err("--available requires --random-name".into());
+    }
+    if cli.combo.is_some() && !cli.snapshot {
+        return Err("--combo requires --snapshot".into());
+    }
     let (name, chosen) = parse_words(langs, &cli.words)?;
     if cli.lib && !chosen.iter().any(|s| s == "python") {
         return Err("--lib requires python in the language list".into());

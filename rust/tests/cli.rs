@@ -123,6 +123,7 @@ fn dry_run_and_invalid_input_never_require_credentials() {
         vec!["demo", "unknown"],
         vec!["demo", "--lib"],
         vec!["demo", "--year", "2026"],
+        vec!["demo", "--dry-run", "--combo", "rust"],
         vec!["demo", "--owner", "../no"],
     ] {
         let output = call(&args);
@@ -208,12 +209,17 @@ fn name_mode_rejects_accidental_bootstrap_options() {
     ] {
         let output = binary()
             .args(options)
+            .env_clear()
             .env("MAKEGHREPO_DIR", temp.path().join("absent"))
             .env("PATH", "")
             .output()
             .unwrap();
         assert!(!output.status.success());
-        assert!(!output_text(&output).contains("set GH_TOKEN"));
+        assert!(
+            !output_text(&output).contains("set GH_TOKEN"),
+            "{}",
+            output_text(&output)
+        );
     }
     assert!(!temp.path().join("absent").exists());
 }
