@@ -1,5 +1,19 @@
 # [[ project_name ]]
 
+[% if bootstrap_policy | default(false) %]
+- Work on a branch, open a pull request and wait for the required checks before merging.
+[% if not private %]
+[% if bootstrap_policy.approvals %]
+- Obtain [[ bootstrap_policy.approvals ]] approving review[% if bootstrap_policy.approvals != 1 %]s[% endif %] and resolve review threads before merging.
+[% endif %]
+[% if bootstrap_policy.signed %]
+- Sign commits that will become part of `main`.
+[% endif %]
+[% else %]
+- GitHub Actions is disabled for this private repo. Run the checks below locally before opening a PR.
+[% endif %]
+- Use a merge method enabled in the repository settings. Bootstrap selected [[ bootstrap_policy.methods | join(", ") ]].
+[% else %]
 - Agents must work on a branch and open a PR (`gh pr create --fill`); never push directly to `main` or use the owner's bypass, even when authenticated as the owner.
 [% if not private %]
 [% if github_org %]
@@ -9,6 +23,7 @@
 [% endif %]
 [% else %]
 - GitHub Actions is disabled for this private repo; run the checks below locally before opening a PR.
+[% endif %]
 [% endif %]
 - Never commit secrets, `.env` files, databases or `.DS_Store` (see `.gitignore`; CI rejects them).
 [% if py %]

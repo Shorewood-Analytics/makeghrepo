@@ -309,7 +309,48 @@ def check_installed_tools(tools: dict[str, Path], version: str, root: Path, env:
     return {"render_cases": results, "bootstrap": results_by_tool}
 
 
-def candidate_check(repo: Path, target: str, root: Path, evidence: dict, env: dict) -> None:
+def check_native_shell(binary: Path, root: Path, env: dict, launcher: tuple = ()) -> dict:
+    lines = run(
+        [
+            *launcher,
+            "/bin/sh",
+            "-ec",
+            "command -v makeghrepo\nmakeghrepo --version\nmakeghrepo --random-name",
+        ],
+        env=env,
+        cwd=root,
+        timeout=30,
+    ).splitlines()
+    require(len(lines) == 3, f"unexpected installed tool output: {lines}")
+    executable, version, name = lines
+    require(Path(executable).resolve() == binary.resolve(), f"shell selected {executable}")
+    require(version == f"makeghrepo {CANDIDATE_VERSION}", f"wrong installed version: {version}")
+    require(re.fullmatch(r"[a-z]+-[a-z]+", name) is not None, f"invalid generated name: {name!r}")
+    return {"executable": binary.name, "version": version, "generated_name": name}
+
+
+def check_mise_install(source: Path, commit: str, root: Path, env: dict) -> dict:
+    mise_env = {
+        **{k: v for k, v in env.items() if not k.startswith("MISE_")},
+        "MISE_CONFIG_DIR": str(root / "mise-config"),
+        "MISE_DATA_DIR": str(root / "mise-data"),
+        "MISE_CACHE_DIR": str(root / "mise-cache"),
+        "MISE_STATE_DIR": str(root / "mise-state"),
+        "MAKEGHREPO_VERSION": CANDIDATE_VERSION,
+    }
+    tool = f"cargo:{source.as_uri()}@rev:{commit}"
+    run(["mise", "use", "--global", tool], cwd=root, env=mise_env, timeout=1500)
+    binary = Path(run(["mise", "which", "makeghrepo"], cwd=root, env=mise_env))
+    require(
+        binary.resolve().is_relative_to(root / "mise-data" / "installs"),
+        f"mise selected a tool outside its isolated install directory: {binary}",
+    )
+    return check_native_shell(binary, root, mise_env, ("mise", "exec", "--"))
+
+
+def candidate_check(
+    repo: Path, target: str, root: Path, evidence: dict, env: dict, *, mise: bool = False
+) -> None:
     source = root / "source"
     with stage(evidence, "prepare isolated Git source"):
         require(
@@ -382,6 +423,13 @@ def candidate_check(repo: Path, target: str, root: Path, evidence: dict, env: di
         )
         binary = install / "bin/makeghrepo"
         evidence["artifacts"][f"makeghrepo-{target}"] = sha256(binary)
+        # Exercise the bare command from outside the source tree in a fresh shell.
+        evidence["cargo_tool"] = check_native_shell(
+            binary, root, {**env, "PATH": str(binary.parent)}
+        )
+    if mise:
+        with stage(evidence, "install native Git revision with mise cargo backend"):
+            evidence["mise_tool"] = check_mise_install(source, candidate, root, env)
     with stage(evidence, "clean wheel install"):
         python_wheel = install_wheel(wheel, wheel_env)
         require(
@@ -448,7 +496,13 @@ def release_check(tag: str, target: str, root: Path, evidence: dict, env: dict) 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--release", metavar="TAG", help="test published assets instead of source")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--release", metavar="TAG", help="test published assets instead of source")
+    source.add_argument(
+        "--mise",
+        action="store_true",
+        help="also install the candidate through mise's Cargo backend",
+    )
     parser.add_argument("--expected-target", choices=sorted(TARGETS.values()))
     parser.add_argument("--evidence", type=Path, default=Path("distribution-evidence.json"))
     args = parser.parse_args()
@@ -464,7 +518,9 @@ def main() -> int:
             if args.release:
                 release_check(args.release, target, root, evidence, env)
             else:
-                candidate_check(Path(__file__).resolve().parents[1], target, root, evidence, env)
+                candidate_check(
+                    Path(__file__).resolve().parents[1], target, root, evidence, env, mise=args.mise
+                )
         evidence["status"] = "passed"
         return 0
     except (

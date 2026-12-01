@@ -89,18 +89,30 @@ pub struct Marker {
     pub creation_nonce: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bootstrap_commit: Option<String>,
+    #[serde(default = "default_commit_message")]
+    pub commit_message: String,
     #[serde(default)]
     pub main_published: bool,
     #[serde(default)]
     pub project_creation_pending: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_id: Option<String>,
+    #[serde(default)]
+    pub project: crate::projects::Selection,
+    #[serde(default)]
+    pub branch_policy: crate::rulesets::BranchPolicy,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_merge_policy: Option<crate::merge_policy::MergePolicy>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
 
 fn legacy_license() -> String {
     "MIT".into()
+}
+
+fn default_commit_message() -> String {
+    "setup".into()
 }
 
 impl Marker {
@@ -130,6 +142,10 @@ impl Marker {
             serde_json::from_slice(&bytes).map_err(|e| format!("invalid resume marker: {e}"))?;
         if marker.schema != 1 || !matches!(marker.license.as_str(), "MIT" | "none") {
             return Err("invalid schema or license in resume marker".into());
+        }
+        marker.branch_policy.validate()?;
+        if let Some(policy) = &marker.pending_merge_policy {
+            policy.validate()?;
         }
         Ok(marker)
     }

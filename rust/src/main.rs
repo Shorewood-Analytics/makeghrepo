@@ -1,10 +1,14 @@
 //! Native GitHub repository bootstrapper. Offline commands never construct a client.
 mod api;
 mod bootstrap;
+mod completion;
 mod github;
 mod gitops;
+mod merge_policy;
+mod name_command;
 mod names;
 mod projects;
+mod pull;
 mod registry;
 mod render;
 mod rulesets;
@@ -21,11 +25,19 @@ fn version() -> &'static str {
 
 #[derive(Parser, Debug)]
 #[command(name = "makeghrepo", version = version(),
-    override_usage = "makeghrepo [OPTIONS] [NAME] [LANGUAGE]...",
+    override_usage = "makeghrepo [OPTIONS] [NAME] [LANGUAGE]...\n       makeghrepo branch <COMMAND>\n       makeghrepo pr <COMMAND>",
     about = "Create a configured GitHub repository. Repeat the command to resume.")]
 struct Cli {
+    #[command(flatten)]
+    completion: completion::Options,
     #[arg(value_name = "[NAME] [LANGUAGE]...")]
     words: Vec<String>,
+    /// Print a random repository name and exit. Works offline.
+    #[arg(long, conflicts_with_all = ["words", "private", "lib", "license", "dry_run", "render", "snapshot", "author", "description", "year"])]
+    random_name: bool,
+    /// Check that the random name is available locally and on GitHub.
+    #[arg(long, requires = "random_name")]
+    available: bool,
     /// Create a private repository (public by default).
     #[arg(long, short = 'p')]
     private: bool,
@@ -50,6 +62,16 @@ struct Cli {
     /// GitHub login or organization (default: MAKEGHREPO_OWNER or the authenticated user).
     #[arg(long, value_name = "LOGIN")]
     owner: Option<String>,
+    /// Select the GitHub Project to link (default: same title as the repository).
+    #[arg(long, value_name = "auto|none|number:N|title:TITLE")]
+    project: Option<projects::Selection>,
+    /// Message for the initial Git commit (default: setup).
+    #[arg(long, value_name = "TEXT", conflicts_with_all = ["render", "snapshot", "random_name"])]
+    commit_message: Option<String>,
+    #[command(flatten)]
+    merge_policy: merge_policy::MergePolicy,
+    #[command(flatten)]
+    branch_policy: rulesets::BranchPolicy,
     /// Author name in an offline render.
     #[arg(long)]
     author: Option<String>,
@@ -176,6 +198,8 @@ fn preview(
         author_name: cli.author.clone().unwrap_or_else(|| "Test User".into()),
         github_owner: cli.owner.clone().unwrap_or_else(|| "someone".into()),
         github_org: false,
+        branch_policy: cli.branch_policy.clone(),
+        merge_methods: cli.merge_policy.allowed_methods(),
         year: cli.year.clone().unwrap_or_else(|| "2026".into()),
         private,
         py_lib: lib,
@@ -196,22 +220,60 @@ fn preview(
     Ok(())
 }
 
-fn dry_run(cli: &Cli, base: &Path, owner: Option<&str>, name: Option<&str>, chosen: &[String]) {
+fn dry_run(
+    mut cli: Cli,
+    base: &Path,
+    owner: Option<&str>,
+    name: Option<&str>,
+    mut chosen: Vec<String>,
+    langs: &[Lang],
+) -> Result<(), String> {
     let dest = base.join(name.unwrap_or("<random name>"));
+    let exists = name.is_some() && dest.symlink_metadata().is_ok();
     println!("Dry run only. No files written, commands run, or network requests made.");
     println!("Project: {}", name.unwrap_or("random, chosen at creation"));
     println!("Destination: {}", dest.display());
     println!(
         "Destination already exists: {}",
-        if name.is_some() && dest.exists() {
-            "yes"
-        } else {
-            "no"
-        }
+        if exists { "yes" } else { "no" }
     );
+    if let Some(requested) = name.filter(|_| exists) {
+        let git_dir = dest.join(".git");
+        if dest.symlink_metadata().is_ok_and(|m| m.is_dir())
+            && git_dir.symlink_metadata().is_ok_and(|m| m.is_dir())
+            && git_dir
+                .join(gitops::MARKER)
+                .try_exists()
+                .map_err(|e| e.to_string())?
+        {
+            let marker = gitops::Marker::read(&dest)?;
+            bootstrap::validate_recorded(&marker, &cli, langs, owner, requested)?;
+            println!("Resume checkout: {}/{}", marker.owner, marker.name);
+            if owner.is_none() {
+                println!(
+                    "The authenticated account must match the recorded owner, or use --owner {}.",
+                    marker.owner
+                );
+            }
+            chosen = marker.languages;
+            cli.private = marker.private;
+            cli.lib = marker.lib;
+            cli.license = Some(marker.license);
+            cli.commit_message = Some(marker.commit_message);
+            cli.project = Some(marker.project);
+            cli.branch_policy = marker.branch_policy.with_requested(&cli.branch_policy);
+            if cli.merge_policy.is_empty() {
+                cli.merge_policy = marker.pending_merge_policy.unwrap_or_default();
+            }
+        } else {
+            println!(
+                "This destination has no regular makeghrepo checkout. Live bootstrap requires a new destination or a recorded checkout."
+            );
+        }
+    }
     println!("Owner requested: {}", owner.unwrap_or("authenticated user"));
     println!(
-        "Visibility requested: {}",
+        "Visibility: {}",
         if cli.private { "private" } else { "public" }
     );
     println!(
@@ -231,20 +293,79 @@ fn dry_run(cli: &Cli, base: &Path, owner: Option<&str>, name: Option<&str>, chos
         if cli.lib { "yes" } else { "no" }
     );
     println!(
-        "Plan: resolve the GitHub owner, repository and Project; render or resume; run local checks and commit; create the repository, confirm publication protection, push initial main and configure settings."
+        "GitHub Project: {}",
+        cli.project.clone().unwrap_or_default()
     );
     println!(
-        "Unverified: GitHub identity, permissions and remote state, local tool availability and resume metadata."
+        "Initial commit: {}",
+        cli.commit_message.as_deref().unwrap_or("setup")
     );
+    println!("Merge policy: {}", cli.merge_policy);
+    let policy = &cli.branch_policy;
+    if cli.private {
+        println!(
+            "Branch protection: private bootstrap disables Actions and skips the public CI rulesets."
+        );
+    } else {
+        println!(
+            "Branch protection: protect main from deletion and force pushes; require a pull request and the ci check."
+        );
+        if policy.required_approvals == 0 && !policy.classic_branch_protection {
+            println!(
+                "On new personal repositories the owner can bypass the default PR gate. Organizations have no owner bypass."
+            );
+        }
+        if policy.required_approvals > 0 {
+            println!("Required approvals: {}", policy.required_approvals);
+        }
+        if policy.require_signed_commits {
+            println!("Require signed commits on main after the initial push.");
+        }
+        if policy.classic_branch_protection {
+            println!("Enable classic branch protection for main, including administrators.");
+        }
+        for pattern in &policy.restrict_branch_creation {
+            println!("Restrict branch creation: {pattern}");
+        }
+    }
+    println!(
+        "Plan: resolve the owner and target, render or resume, run local checks, commit, create the repository, verify publication protection, push initial main and apply the selected settings."
+    );
+    if exists {
+        println!("A published main skips the initial commit and push.");
+    }
+    println!("Unverified: GitHub identity, permissions, remote state and local tool availability.");
+    Ok(())
 }
 
 fn run(cli: Cli, langs: &[Lang]) -> Result<ExitCode, String> {
+    if cli.completion.run()? {
+        return Ok(ExitCode::SUCCESS);
+    }
     let (name, chosen) = parse_words(langs, &cli.words)?;
     if cli.lib && !chosen.iter().any(|s| s == "python") {
         return Err("--lib requires python in the language list".into());
     }
     if let Some(owner) = &cli.owner {
         names::validate_owner(owner)?;
+    }
+    cli.merge_policy.validate()?;
+    cli.branch_policy.validate()?;
+    if cli.commit_message.as_ref().is_some_and(|m| {
+        m.trim().is_empty() || m.chars().any(|c| c.is_control() && c != '\n' && c != '\t')
+    }) {
+        return Err("provide a nonempty initial commit message with --commit-message".into());
+    }
+    let has_branch_policy = cli.branch_policy != rulesets::BranchPolicy::default();
+    if has_branch_policy && cli.private {
+        return Err("custom branch protection requires a public bootstrap; private bootstrap disables Actions and skips the CI gate".into());
+    }
+    let has_policy = has_branch_policy || !cli.merge_policy.is_empty() || cli.project.is_some();
+    if has_policy && cli.random_name {
+        return Err("Project, merge and branch options do not apply to --random-name".into());
+    }
+    if cli.project.is_some() && (cli.snapshot || cli.render.is_some()) {
+        return Err("--project selects a GitHub board during bootstrap; use --dry-run to preview the selection".into());
     }
     if cli.snapshot || cli.render.is_some() {
         preview(&cli, langs, name.as_deref(), chosen)?;
@@ -258,6 +379,13 @@ fn run(cli: Cli, langs: &[Lang]) -> Result<ExitCode, String> {
             .ok()
             .filter(|s| !s.is_empty())
     });
+    if cli.random_name {
+        if !cli.available && cli.owner.is_some() {
+            return Err("--owner with --random-name requires --available".into());
+        }
+        name_command::run(cli.available, owner.as_deref())?;
+        return Ok(ExitCode::SUCCESS);
+    }
     if let Some(owner) = &owner {
         names::validate_owner(owner)?;
     }
@@ -270,20 +398,52 @@ fn run(cli: Cli, langs: &[Lang]) -> Result<ExitCode, String> {
         }
     }
     if cli.dry_run {
-        dry_run(&cli, &base, owner.as_deref(), name.as_deref(), &chosen);
+        dry_run(cli, &base, owner.as_deref(), name.as_deref(), chosen, langs)?;
         Ok(ExitCode::SUCCESS)
     } else {
         bootstrap::run(&cli, langs, name, chosen, &base, owner.as_deref())
     }
 }
 
-fn main() -> ExitCode {
+#[derive(Parser)]
+#[command(
+    name = "makeghrepo",
+    about = "Work with branches and pull requests on GitHub."
+)]
+struct GithubCli {
+    #[command(subcommand)]
+    command: pull::Commands,
+}
+
+fn dispatch() -> Result<ExitCode, String> {
+    completion::dispatch();
+    let args: Vec<_> = std::env::args_os().collect();
+    let word = |i: usize| args.get(i).and_then(|w| w.to_str());
+    // An action verb is never a valid language. Keep 'pr', 'branch' and
+    // 'github' available as ordinary positional names (e.g. 'pr rust').
+    let help = |w: Option<&str>| matches!(w, Some("-h" | "--help"));
+    let groups = GithubCli::command();
+    let namespace = word(1) == Some("github")
+        && (word(2).is_some_and(|g| groups.find_subcommand(g).is_some()) || help(word(2)));
+    let direct = word(1)
+        .and_then(|g| groups.find_subcommand(g))
+        .is_some_and(|g| help(word(2)) || word(2).is_some_and(|s| g.find_subcommand(s).is_some()));
+    if direct || namespace {
+        let start = if namespace { 2 } else { 1 };
+        let command = GithubCli::parse_from(args[..1].iter().chain(&args[start..])).command;
+        pull::execute(&command)?;
+        return Ok(ExitCode::SUCCESS);
+    }
     let langs = registry::load();
     let matches = Cli::command()
-        .after_help(format!("Languages: {}.\n\nLive creation uses Git and GH_TOKEN or GITHUB_TOKEN. Set MAKEGHREPO_DIR to change the destination (default ~/code/GitHub).", registry::ids(&langs).join(", ")))
-        .get_matches();
+        .after_help(format!("Examples:\n  makeghrepo --random-name\n  makeghrepo my-app rust --dry-run\n  makeghrepo my-app python --project number:7\n  makeghrepo branch --help\n  makeghrepo pr --help\n\nLanguages: {}.\n\nLive operations use GH_TOKEN, GITHUB_TOKEN or your gh login on github.com. Bootstrap uses Git. Set MAKEGHREPO_DIR to change the destination (default ~/code/GitHub).", registry::ids(&langs).join(", ")))
+        .get_matches_from(args);
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
-    run(cli, &langs).unwrap_or_else(|err| {
+    run(cli, &langs)
+}
+
+fn main() -> ExitCode {
+    dispatch().unwrap_or_else(|err| {
         eprintln!("makeghrepo: {err}");
         ExitCode::FAILURE
     })

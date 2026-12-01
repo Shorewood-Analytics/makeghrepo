@@ -89,6 +89,8 @@ pub struct Data {
     pub author_name: String,
     pub github_owner: String,
     pub github_org: bool,
+    pub branch_policy: crate::rulesets::BranchPolicy,
+    pub merge_methods: Option<Vec<&'static str>>,
     pub year: String,
     pub private: bool,
     pub py_lib: bool,
@@ -117,6 +119,19 @@ fn context(langs: &[Lang], data: &Data) -> Value {
         Json::String(data.github_owner.clone()),
     );
     ctx.insert("github_org".into(), Json::Bool(data.github_org));
+    if data.branch_policy != Default::default() || data.merge_methods.is_some() {
+        ctx.insert(
+            "bootstrap_policy".into(),
+            serde_json::json!({
+                "everyone": data.github_org || data.branch_policy.classic_branch_protection || data.branch_policy.required_approvals > 0,
+                "approvals": data.branch_policy.required_approvals,
+                "signed": data.branch_policy.require_signed_commits,
+                "restrict_creation": !data.branch_policy.restrict_branch_creation.is_empty(),
+                "classic": data.branch_policy.classic_branch_protection,
+                "methods": data.merge_methods.as_deref().unwrap_or(&["merge", "squash", "rebase"]),
+            }),
+        );
+    }
     ctx.insert("private".into(), Json::Bool(data.private));
     ctx.insert("py_lib".into(), Json::Bool(data.py_lib));
     ctx.insert(
@@ -322,4 +337,51 @@ pub fn install<T>(
         let _ = stage.keep();
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod policy_tests {
+    use super::*;
+    use crate::rulesets::BranchPolicy;
+
+    #[test]
+    fn daughter_guidance_reflects_the_selected_github_policies() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = Data {
+            project_name: "example".into(),
+            package_name: "example".into(),
+            github_owner: "someone".into(),
+            github_org: false,
+            description: "A sample project".into(),
+            author_name: "Someone".into(),
+            year: "2026".into(),
+            private: false,
+            py_lib: false,
+            project_license: "none".into(),
+            languages: vec![],
+            branch_policy: BranchPolicy {
+                required_approvals: 2,
+                require_signed_commits: true,
+                restrict_branch_creation: vec!["release/*".into()],
+                classic_branch_protection: true,
+            },
+            merge_methods: Some(vec!["squash"]),
+        };
+        render(dir.path(), &registry::load(), &data).unwrap();
+        let readme = fs::read_to_string(dir.path().join("README.md")).unwrap();
+        let agents = fs::read_to_string(dir.path().join("AGENTS.md")).unwrap();
+        for phrase in [
+            "including the owner",
+            "2 approving reviews",
+            "signed commits",
+            "restrict-branch-creation",
+            "merge methods at creation are **squash**",
+        ] {
+            assert!(readme.contains(phrase), "{phrase}: {readme}");
+        }
+        assert!(!readme.contains("may push their own work directly"));
+        assert!(agents.contains("2 approving reviews"));
+        assert!(agents.contains("Sign commits"));
+        assert!(!agents.contains("owner's bypass"));
+    }
 }

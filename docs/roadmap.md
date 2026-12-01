@@ -59,10 +59,15 @@ registry/templates without editing them; stable rendered output must stay
 unchanged. Its separate workflow orchestration is not a claim of execution parity.
 
 The native migration restores the renderer preserved in #150 and implements
-GitHub.com REST/GraphQL bootstrap on this branch. Its acceptance gates exercise
-renderer parity, offline planning, personal/organization creation and recovery
-with real local Git. Hosted platform results and release publication are separate
-from these fixture checks. The beta cloud path keeps its own acceptance gates.
+GitHub.com REST/GraphQL bootstrap on the integration branch. The Rust CLI
+supports Project selection, configurable merge and branch policies, ref creation
+and PR open/list/status/ready/merge. The installed tool exposes the stable positional
+grammar, standalone name generation and shell completions. Its acceptance gates
+compare rendered trees and run the normal command against loopback HTTPS and
+real Git, including interrupted writes and retries. The distribution gate
+checks command discovery outside the checkout. Hosted platform results and
+release publication are separate from these fixture checks. The beta cloud
+path keeps its own acceptance gates.
 
 ## Numbered requirements
 

@@ -1,7 +1,8 @@
-//! Authenticated requests to GitHub.com. Only a repository/label lookup can map
-//! an HTTP 404 to absence. Transport, decoding and GraphQL errors stay errors.
+//! Authenticated requests to GitHub.com. Optional resource lookups map HTTP 404
+//! to absence. Transport, decoding and GraphQL errors stay errors.
 use std::env;
 use std::io::Read;
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use reqwest::blocking::{Client as HttpClient, Response};
@@ -39,6 +40,39 @@ pub struct Repository {
     pub owner: Account,
     pub description: Option<String>,
     pub security_and_analysis: Option<Value>,
+    #[serde(flatten)]
+    pub settings: serde_json::Map<String, Value>,
+}
+
+/// GitHub often puts the actionable cause of a 422 in errors[], under a generic message.
+fn error_message(bytes: &[u8], token: &str) -> String {
+    let Ok(response) = serde_json::from_slice::<Value>(bytes) else {
+        return String::new();
+    };
+    let mut messages = Vec::new();
+    if let Some(message) = response["message"].as_str() {
+        messages.push(message.to_owned());
+    }
+    if let Some(errors) = response["errors"].as_array() {
+        for error in errors.iter().take(3) {
+            if let Some(detail) = error.as_str().or_else(|| error["message"].as_str()) {
+                messages.push(detail.to_owned());
+            } else if let (Some(field), Some(code)) =
+                (error["field"].as_str(), error["code"].as_str())
+            {
+                messages.push(format!("{field} ({code})"));
+            }
+        }
+    }
+    messages
+        .join(". ")
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect::<String>()
+        .replace(token, "[redacted]")
+        .chars()
+        .take(500)
+        .collect()
 }
 
 impl Client {
@@ -47,7 +81,20 @@ impl Client {
             .into_iter()
             .filter_map(|key| env::var(key).ok())
             .find(|s| !s.trim().is_empty())
-            .ok_or("set GH_TOKEN or GITHUB_TOKEN to create or resume a GitHub repository")?;
+            .or_else(|| {
+                // Reuse the user's selected GitHub.com login for native API calls.
+                // Never forward a credential helper's output to the terminal.
+                let result = Command::new("gh")
+                    .args(["auth", "token", "--hostname", "github.com"])
+                    .env("GH_PROMPT_DISABLED", "1")
+                    .stdin(Stdio::null())
+                    .stderr(Stdio::null())
+                    .output()
+                    .ok()?;
+                let token = String::from_utf8(result.stdout).ok()?.trim().to_owned();
+                (result.status.success() && !token.is_empty()).then_some(token)
+            })
+            .ok_or("set GH_TOKEN or GITHUB_TOKEN, or sign in with `gh auth login --hostname github.com`")?;
         let mut auth = HeaderValue::from_str(&format!("Bearer {token}"))
             .map_err(|_| "invalid GitHub token")?;
         auth.set_sensitive(true);
@@ -101,19 +148,8 @@ impl Client {
             return Err(format!("{method} /{path} ({status}): response too large"));
         }
         if !status.is_success() {
-            let message = serde_json::from_slice::<Value>(&bytes)
-                .ok()
-                .and_then(|v| v["message"].as_str().map(str::to_owned))
-                .unwrap_or_default()
-                .replace(&self.token, "[redacted]");
-            return Err(format!(
-                "{method} /{path}: {status} {}",
-                message
-                    .chars()
-                    .filter(|c| !c.is_control())
-                    .take(300)
-                    .collect::<String>()
-            ));
+            let message = error_message(&bytes, &self.token);
+            return Err(format!("{method} /{path}: {status} {message}"));
         }
         if bytes.is_empty() {
             return Ok(Value::Null);
@@ -233,5 +269,29 @@ impl Client {
             .filter(|data| data.is_object())
             .cloned()
             .ok_or_else(|| "GitHub GraphQL: missing data".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formats_validation_details_without_echoing_credentials_or_control_characters() {
+        let response = json!({"message":"Validation Failed","errors":[
+            {"message":"No commits between main and fix", "resource":"PullRequest"},
+            {"field":"head","code":"invalid"}, "token: demo-secret\u{1b}",
+            "extra detail"
+        ]});
+        let message = error_message(response.to_string().as_bytes(), "demo-secret");
+        assert_eq!(
+            message,
+            "Validation Failed. No commits between main and fix. head (invalid). token: [redacted]"
+        );
+        let long = json!({"message":"x".repeat(1000)});
+        assert_eq!(
+            error_message(long.to_string().as_bytes(), "demo-secret").len(),
+            500
+        );
     }
 }

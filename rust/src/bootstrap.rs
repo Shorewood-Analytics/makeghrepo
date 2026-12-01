@@ -7,7 +7,9 @@ use std::process::ExitCode;
 use crate::api::{Account, Client, Repository};
 use crate::gitops::{self, Marker};
 use crate::projects::Projects;
-use crate::{Cli, current_year, github::Setup, names, registry::Lang, render, smoke, version};
+use crate::{
+    Cli, current_year, github::Setup, name_command, names, registry::Lang, render, smoke, version,
+};
 
 fn nonce() -> Result<String, String> {
     let mut bytes = [0; 16];
@@ -46,9 +48,13 @@ fn initialize(
         repository_id: None,
         creation_nonce: Some(nonce()?),
         bootstrap_commit: None,
+        commit_message: cli.commit_message.clone().unwrap_or_else(|| "setup".into()),
         main_published: false,
         project_creation_pending: false,
         project_id: None,
+        project: cli.project.clone().unwrap_or_default(),
+        branch_policy: cli.branch_policy.clone(),
+        pending_merge_policy: (!cli.merge_policy.is_empty()).then(|| cli.merge_policy.clone()),
         extra: Default::default(),
     };
     render::install(dest, false, |stage| {
@@ -64,6 +70,8 @@ fn initialize(
                 author_name: author.clone(),
                 year: current_year(),
                 private: marker.private,
+                branch_policy: marker.branch_policy.clone(),
+                merge_methods: cli.merge_policy.allowed_methods(),
                 py_lib: marker.lib,
                 project_license: marker.license.clone(),
                 languages: marker.languages.clone(),
@@ -76,20 +84,18 @@ fn initialize(
     })
 }
 
-fn resume(
-    dest: &Path,
+pub fn validate_recorded(
+    marker: &Marker,
     cli: &Cli,
     langs: &[Lang],
-    owner: &Account,
+    requested_owner: Option<&str>,
     name: &str,
-    chosen: &[String],
-) -> Result<(Marker, File), String> {
-    let lock = gitops::lock(dest)?;
-    let marker = Marker::read(dest)?;
-    if marker.name != name || !marker.owner.eq_ignore_ascii_case(&owner.login) {
+) -> Result<(), String> {
+    if marker.name != name || requested_owner.is_some_and(|o| !marker.owner.eq_ignore_ascii_case(o))
+    {
         return Err(format!(
-            "recorded owner/name does not match {}/{name}",
-            owner.login
+            "recorded owner/name {}/{} does not match the requested target",
+            marker.owner, marker.name
         ));
     }
     if cli.private && !marker.private {
@@ -101,6 +107,22 @@ fn resume(
             marker.license
         ));
     }
+    if cli.project.as_ref().is_some_and(|p| p != &marker.project) {
+        return Err(format!(
+            "checkout uses --project {}; repeat that selection or omit --project",
+            marker.project
+        ));
+    }
+    if marker.private && cli.branch_policy != Default::default() {
+        return Err("custom branch protection requires a public bootstrap".into());
+    }
+    if cli
+        .commit_message
+        .as_ref()
+        .is_some_and(|m| m != &marker.commit_message)
+    {
+        return Err("checkout already has a recorded initial commit message; omit --commit-message to resume".into());
+    }
     if marker
         .languages
         .iter()
@@ -108,6 +130,20 @@ fn resume(
     {
         return Err("unknown recorded language; review the resume marker".into());
     }
+    Ok(())
+}
+
+fn resume(
+    dest: &Path,
+    cli: &Cli,
+    langs: &[Lang],
+    owner: &Account,
+    name: &str,
+    chosen: &[String],
+) -> Result<(Marker, File), String> {
+    let lock = gitops::lock(dest)?;
+    let marker = Marker::read(dest)?;
+    validate_recorded(&marker, cli, langs, Some(&owner.login), name)?;
     if !chosen.is_empty() && chosen != marker.languages {
         println!("Using recorded languages: {}", marker.languages.join(", "));
     }
@@ -152,7 +188,7 @@ fn check_and_commit(dest: &Path, marker: &mut Marker, langs: &[Lang]) -> Result<
     }
     smoke::smoke_test(dest, langs, &marker.languages, &|line| println!("{line}"))?;
     if !existing {
-        gitops::commit_all(dest, "setup")?;
+        gitops::commit_all(dest, &marker.commit_message)?;
     }
     let head = gitops::bootstrap_head(dest, marker.bootstrap_commit.as_deref())?;
     marker.bootstrap_commit = Some(head.clone());
@@ -172,18 +208,7 @@ pub fn run(
     let (user, owner) = client.account(requested_owner)?;
     let name = match name {
         Some(name) => name,
-        None => names::unique_random_name(|candidate| {
-            if base
-                .join(candidate)
-                .try_exists()
-                .map_err(|e| e.to_string())?
-            {
-                return Ok(true);
-            }
-            Ok(client
-                .find_repo(&owner, &format!("{}/{candidate}", owner.login))?
-                .is_some())
-        })?,
+        None => name_command::available_name(&client, &owner, base)?,
     };
     let full_name = format!("{}/{name}", owner.login);
     let dest = base.join(&name);
@@ -198,16 +223,42 @@ pub fn run(
         if !resuming && remote.is_some() {
             return Err("repository already exists on GitHub".into());
         }
-        // Project read permission is needed even for first-time creation.
-        let projects = Projects::find(&client, &owner, &name)?;
-        let (mut marker, _lock) = if resuming {
+        let existing = if resuming {
             println!("Resuming {}", dest.display());
-            resume(&dest, cli, langs, &owner, &name, &chosen)?
+            let (marker, lock) = resume(&dest, cli, langs, &owner, &name, &chosen)?;
+            check_remote(&dest, &marker, remote.as_ref())?;
+            Some((marker, lock))
+        } else {
+            None
+        };
+        let recorded = existing.as_ref().map(|(marker, _)| marker);
+        let selection = cli.project.clone().unwrap_or_default();
+        let projects = Projects::find(
+            &client,
+            &owner,
+            &name,
+            recorded.map_or(&selection, |m| &m.project),
+            recorded.and_then(|m| m.project_id.as_deref()),
+            recorded.is_some_and(|m| m.project_creation_pending),
+        )?;
+        let (mut marker, _lock) = if let Some(existing) = existing {
+            existing
         } else {
             println!("Creating {}", dest.display());
             initialize(&dest, cli, langs, &owner, &user, &name, chosen)?
         };
-        check_remote(&dest, &marker, remote.as_ref())?;
+        if remote.as_ref().is_some_and(|r| r.private)
+            && marker.branch_policy.with_requested(&cli.branch_policy) != Default::default()
+        {
+            return Err("the remote is private; its disabled Actions cannot satisfy the requested CI branch protection".into());
+        }
+        projects.bind(&mut marker, &dest)?;
+        marker.branch_policy = marker.branch_policy.with_requested(&cli.branch_policy);
+        if !cli.merge_policy.is_empty() {
+            marker.pending_merge_policy = Some(cli.merge_policy.clone());
+        }
+        marker.save(&dest)?;
+        let policy = marker.pending_merge_policy.clone().unwrap_or_default();
         gitops::ensure_origin(&dest, &full_name)?;
         let published = remote.is_some()
             && gitops::remote_has_main(&dest, &full_name, client.token())
@@ -257,7 +308,7 @@ pub fn run(
             repo: &repo,
             dest: &dest,
         };
-        let failures = setup.configure(&mut marker, projects, new, commit.as_deref());
+        let failures = setup.configure(&mut marker, projects, new, commit.as_deref(), &policy);
         println!(
             "https://github.com/{full_name}\nLocal checkout: {}",
             dest.display()

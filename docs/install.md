@@ -2,40 +2,103 @@
 
 ## Native Rust CLI
 
-Build from the checkout on Linux or macOS with Rust 1.89 or later:
+From the native source checkout on Linux or macOS, install with Rust 1.89 or later.
 
 ```sh
 cargo install --locked --path .
-makeghrepo --help
+```
+
+Open a shell in any directory and run the installed command.
+
+```sh
+command -v makeghrepo
+makeghrepo --version
+makeghrepo --random-name
 makeghrepo demo rs api -n
 ```
 
-Cargo normally installs `~/.cargo/bin/makeghrepo`. To use it alongside a uv
-installation, invoke that path explicitly, or choose a separate install root:
+Cargo normally puts the executable in `~/.cargo/bin`. If the shell cannot find
+it, add `export PATH="$HOME/.cargo/bin:$PATH"` to your shell profile and reopen
+the shell. On a system with `~/.local/bin` already on PATH and that executable
+name free, `cargo install --locked --path . --root "$HOME/.local"` installs
+directly there. Repeat the install command after updating the checkout. Unreleased
+builds report `0.0.0-dev`. Release builds embed their selected Git tag version.
+
+To keep a uv-managed command first on PATH, choose a separate Cargo root and
+invoke that executable directly.
 
 ```sh
 cargo install --locked --path . --root "$HOME/.local/makeghrepo-native"
 "$HOME/.local/makeghrepo-native/bin/makeghrepo" --version
 ```
 
-To update a source install, run the same install command from the updated checkout.
-Unreleased source builds identify themselves as `0.0.0-dev`. Release builds embed
-their selected Git tag version.
+### Install as a mise tool
 
-Live bootstrap uses Git 2.31 or newer and a GitHub.com user token. Supply
-`GH_TOKEN` (preferred) or `GITHUB_TOKEN` from your secret manager. A classic
-PAT needs `repo`, `workflow` and `project` for repository administration, pushing
-workflows and Projects V2. Organization policies can require additional approval.
-If you already use the GitHub CLI, you can pass its existing token to a single
-invocation:
+With mise activated in your shell and Cargo available, install directly from a
+Git revision. Run this from a checkout whose current commit is available on the
+GitHub remote and contains the native CLI.
 
 ```sh
-GH_TOKEN="$(gh auth token --hostname github.com)" makeghrepo demo rust api
+mise use -g "cargo:Shorewood-Analytics/makeghrepo@rev:$(git rev-parse HEAD)"
+makeghrepo --version
+makeghrepo --random-name
 ```
+
+Mise compiles the pinned revision with Cargo and its lockfile. Update by repeating
+the install command from the desired revision. For a project-scoped installation,
+omit `-g` in the intended project directory and supply the full commit ID in
+place of `$(git rev-parse HEAD)`. With shell activation disabled, run
+`mise exec -- makeghrepo --version`. For uncommitted work, use the Cargo
+`--path .` install above. [Mise Cargo backend](https://mise.jdx.dev/dev-tools/backends/cargo.html)
+
+### Enable tab completion
+
+After the native `makeghrepo` is on PATH, install completion for the shell
+named by `SHELL`.
+
+```sh
+makeghrepo --install-completion
+```
+
+You can specify one shell explicitly, for example
+`makeghrepo --install-completion bash`. The choices are `bash`, `zsh`, `fish`,
+and `powershell` (also `pwsh`). Open a new shell and type
+`makeghrepo my-app typ` followed by Tab to complete `typescript`. To inspect
+the registration code, run `makeghrepo --show-completion bash`.
+
+| Shell | User files used by the installer |
+| --- | --- |
+| Bash | `~/.bashrc` loads `~/.bash_completions/makeghrepo.sh`. |
+| Zsh | `${ZDOTDIR:-$HOME}/.zshrc` initializes completion if needed and loads `~/.zfunc/_makeghrepo`. |
+| Fish | Fish automatically loads `${XDG_CONFIG_HOME:-$HOME/.config}/fish/completions/makeghrepo.fish`. |
+| PowerShell | The console host profile under `${XDG_CONFIG_HOME:-$HOME/.config}/powershell/` loads `makeghrepo-completion.ps1`. |
+
+The loader uses the executable on PATH, so completions track the installed
+version. Repeating installation keeps one activation line in the shell profile.
+
+### Generate a repository name
+
+`makeghrepo --random-name` prints one adjective-noun pair and exits. It works
+offline, including outside a Git checkout. For a name you intend to use, run
+`makeghrepo --random-name --available`. This checks local entries under
+`MAKEGHREPO_DIR` and repositories visible to the token for the selected GitHub
+owner. Pass `--owner ORG` to check an organization. The command checks up to
+25 distinct candidates and stops on lookup errors. Availability is a point-in-time
+observation. Another process can claim the name before creation. Running
+`makeghrepo` or `makeghrepo rust` chooses and checks a name during bootstrap.
+
+### Authenticate live commands
+
+Live bootstrap uses Git 2.31 or newer and a GitHub.com user token. The CLI
+uses `GH_TOKEN`, then `GITHUB_TOKEN`, then the GitHub CLI's saved login for
+github.com. If you already use `gh auth login`, you can run
+`makeghrepo demo rust api` directly. A classic PAT needs `repo`, `workflow`
+and `project` for repository administration, pushing workflows and Projects V2.
+Organization policies can require additional approval.
 
 The native CLI sends its own HTTPS requests. Git handles the local repository
 and initial push. New origins use a credential-free HTTPS URL. Offline
-`--help`, `--version`, `--dry-run` and `--render` also work without Git, tokens,
+`--help`, `--version`, `--random-name`, `--dry-run` and `--render` also work without Git, tokens,
 Python or `gh`.
 
 ## Python / Copier
@@ -129,7 +192,14 @@ CI runs `scripts/distribution-check` on Linux x86_64, Linux ARM64 and Apple Sili
 runners. It builds a wheel, installs it into a clean uv tool directory, and upgrades
 a separate Git-installed tool from v0.33.0 to the exact candidate commit. Candidate
 version v0.34.0 is a disposable local fixture; no release or remote tag is created.
-The runner also installs the native release CLI into an isolated Cargo root. All three installations must pass help/version checks and render matching file names,
+The runner installs the native release CLI into an isolated Cargo root and
+invokes `makeghrepo --version` and `makeghrepo --random-name` by name from
+outside the checkout. To also exercise the mise Cargo backend, run
+`scripts/distribution-check --mise` with mise, uv and Rust available. It pins
+the candidate Git revision in temporary mise directories and records the
+observed executable, version and generated name for both install paths.
+
+All three Python/Cargo installations must pass help/version checks and render matching file names,
 bytes, and executable bits for eight representative public/private and
 licensed/unlicensed projects.
 

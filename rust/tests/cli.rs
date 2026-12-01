@@ -132,3 +132,88 @@ fn dry_run_and_invalid_input_never_require_credentials() {
     assert!(output_text(&call(&["demo"])).contains("set GH_TOKEN"));
     assert!(!base.exists());
 }
+
+#[test]
+fn repository_names_and_github_commands_coexist() {
+    for name in ["pr", "branch", "github"] {
+        let temp = tempfile::tempdir().unwrap();
+        let output = binary()
+            .args([name, "rust", "-n"])
+            .env("MAKEGHREPO_DIR", temp.path())
+            .env("PATH", "")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", output_text(&output));
+        assert!(output_text(&output).contains(&format!("Project: {name}\n")));
+    }
+    for args in [
+        vec!["pr", "open", "--help"],
+        vec!["github", "pr", "open", "--help"],
+    ] {
+        let output = binary().args(args).env("PATH", "").output().unwrap();
+        assert!(output.status.success());
+        assert!(output_text(&output).contains("--head"));
+    }
+}
+
+#[test]
+fn resume_plan_uses_the_actual_marker_and_checks_conflicts_offline() {
+    let temp = tempfile::tempdir().unwrap();
+    let git = temp.path().join("existing/.git");
+    fs::create_dir_all(&git).unwrap();
+    let marker = git.join("makeghrepo.json");
+    let original = br#"{"schema":1,"owner":"acme","name":"existing","private":true,"languages":["python"],"lib":true,"license":"MIT","commit_message":"First pass","project":"number:7","pending_merge_policy":{"merge_methods":["rebase"]}}"#;
+    fs::write(&marker, original).unwrap();
+    let run = |extra: &[&str]| {
+        binary()
+            .args(["existing", "-n"])
+            .args(extra)
+            .env("MAKEGHREPO_DIR", temp.path())
+            .env("PATH", "")
+            .env_remove("MAKEGHREPO_OWNER")
+            .output()
+            .unwrap()
+    };
+    let plan = run(&[]);
+    assert!(plan.status.success(), "{}", output_text(&plan));
+    for expected in [
+        "acme/existing",
+        "private",
+        "python",
+        "number:7",
+        "First pass",
+        "rebase",
+        "MIT",
+    ] {
+        assert!(output_text(&plan).contains(expected));
+    }
+    for flags in [
+        vec!["--project", "none"],
+        vec!["--required-approvals", "1"],
+        vec!["--commit-message", "Change the past"],
+    ] {
+        assert!(!run(&flags).status.success());
+    }
+    assert_eq!(fs::read(marker).unwrap(), original);
+}
+
+#[test]
+fn name_mode_rejects_accidental_bootstrap_options() {
+    let temp = tempfile::tempdir().unwrap();
+    for options in [
+        vec!["--random-name", "--merge-methods", "rebase"],
+        vec!["--random-name", "--owner", "acme"],
+        vec!["--random-name", "my-repo"],
+        vec!["--available", "my-repo"],
+    ] {
+        let output = binary()
+            .args(options)
+            .env("MAKEGHREPO_DIR", temp.path().join("absent"))
+            .env("PATH", "")
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(!output_text(&output).contains("set GH_TOKEN"));
+    }
+    assert!(!temp.path().join("absent").exists());
+}

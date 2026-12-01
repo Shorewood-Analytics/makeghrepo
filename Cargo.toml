@@ -16,9 +16,14 @@ path = "rust/src/main.rs"
 name = "cli"
 path = "rust/tests/cli.rs"
 
+[[test]]
+name = "completions"
+path = "rust/tests/completions.rs"
+
 [dependencies]
 base64 = "0.22"
-clap = { version = "4", features = ["derive"] }
+clap = { version = "4", features = ["derive", "string"] }
+clap_complete = { version = "4", features = ["unstable-dynamic"] }
 getrandom = "0.3"
 include_dir = "0.7"
 minijinja = { version = "2", features = ["custom_syntax", "preserve_order"] }

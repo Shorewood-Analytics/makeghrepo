@@ -317,6 +317,11 @@ jobs:
   native:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+      statuses: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -327,7 +332,24 @@ jobs:
       - name: Native tests and shared render snapshots
         run: cargo +stable test --locked
       - name: Real Git and loopback GitHub REST and GraphQL
-        run: python3 scripts/native-api-check target/debug/makeghrepo
+        run: python3 scripts/native-api-check target/debug/makeghrepo --evidence native-api-evidence.json
+      - name: Read this pull request and its checks from GitHub
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          target/debug/makeghrepo pr status "$GITHUB_REPOSITORY" "$PR_NUMBER" > native-pr-status.txt
+          cat native-pr-status.txt
+      - name: Upload native CLI evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-api-evidence
+          path: |
+            native-api-evidence.json
+            native-pr-status.txt
+          if-no-files-found: error
+          retention-days: 14
 
   # The single required check in the branch ruleset ("ci"): passes only if every job above passed.
   ci:

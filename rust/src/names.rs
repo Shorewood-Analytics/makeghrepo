@@ -1,6 +1,6 @@
 //! Random adjective-noun repo names, e.g. `quiet-otter`, and name validation.
 
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::collections::HashSet;
 
 pub const ADJECTIVES: &[&str] = &[
     "amber",
@@ -81,37 +81,6 @@ pub const NOUNS: &[&str] = &[
     "yak", "zephyr",
 ];
 
-/// A small xorshift generator: names, not cryptography.
-pub struct Rng(u64);
-
-impl Rng {
-    pub fn new() -> Self {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos() as u64)
-            .unwrap_or(0x9E37_79B9_7F4A_7C15);
-        Self((nanos ^ (u64::from(std::process::id()) << 32)) | 1)
-    }
-
-    fn next(&mut self) -> u64 {
-        let mut x = self.0;
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        self.0 = x;
-        x
-    }
-
-    fn pick<'a>(&mut self, words: &[&'a str]) -> &'a str {
-        let i = (self.next() % words.len() as u64) as usize;
-        words[i]
-    }
-}
-
-pub fn random_name(rng: &mut Rng) -> String {
-    format!("{}-{}", rng.pick(ADJECTIVES), rng.pick(NOUNS))
-}
-
 /// Lowercase and collapse anything that isn't [a-z0-9] into single dashes.
 pub fn normalize_name(name: &str) -> String {
     let mut out = String::new();
@@ -156,17 +125,34 @@ pub fn package_name(name: &str) -> String {
     }
 }
 
+/// Sample distinct adjective-noun pairs, stopping at the first available name.
 pub fn unique_random_name(
-    is_taken: impl Fn(&str) -> Result<bool, String>,
+    mut is_taken: impl FnMut(&str) -> Result<bool, String>,
 ) -> Result<String, String> {
-    let mut rng = Rng::new();
-    for _ in 0..25 {
-        let candidate = random_name(&mut rng);
+    const ATTEMPTS: usize = 25;
+    let pairs = ADJECTIVES.len() * NOUNS.len();
+    let mut tried = HashSet::new();
+    for _ in 0..ATTEMPTS.min(pairs) {
+        let mut index = getrandom::u32().map_err(|e| format!("generate repository name: {e}"))?
+            as usize
+            % pairs;
+        // Never spend a second availability request on a pair tried by this invocation.
+        while !tried.insert(index) {
+            index = (index + 1) % pairs;
+        }
+        let candidate = format!(
+            "{}-{}",
+            ADJECTIVES[index / NOUNS.len()],
+            NOUNS[index % NOUNS.len()]
+        );
         if !is_taken(&candidate)? {
             return Ok(candidate);
         }
     }
-    Err("could not find a free random name in 25 attempts".to_string())
+    Err(format!(
+        "could not find a free random name in {} attempts",
+        tried.len()
+    ))
 }
 
 /// GitHub logins: alphanumerics and single inner hyphens, max 39 chars.
@@ -214,10 +200,41 @@ mod tests {
     }
 
     #[test]
-    fn random_names_are_well_formed() {
-        let mut rng = Rng::new();
-        for _ in 0..50 {
-            assert!(validate_name(&random_name(&mut rng)).is_ok());
-        }
+    fn skips_taken_names_and_returns_the_first_available() {
+        let mut tried = Vec::new();
+        let found = unique_random_name(|candidate| {
+            assert!(validate_name(candidate).is_ok());
+            tried.push(candidate.to_string());
+            Ok(tried.len() <= 2)
+        })
+        .unwrap();
+        assert_eq!(tried.len(), 3);
+        assert_eq!(found, tried[2]);
+        assert_ne!(tried[0], found);
+        assert_ne!(tried[1], found);
+    }
+
+    #[test]
+    fn limits_lookup_to_distinct_names() {
+        let mut tried = HashSet::new();
+        let error = unique_random_name(|candidate| {
+            assert!(tried.insert(candidate.to_string()));
+            Ok(true)
+        })
+        .unwrap_err();
+        assert_eq!(tried.len(), 25);
+        assert_eq!(error, "could not find a free random name in 25 attempts");
+    }
+
+    #[test]
+    fn aborts_immediately_on_lookup_failure() {
+        let mut calls = 0;
+        let error = unique_random_name(|_| {
+            calls += 1;
+            Err("GitHub lookup failed".to_string())
+        })
+        .unwrap_err();
+        assert_eq!(error, "GitHub lookup failed");
+        assert_eq!(calls, 1);
     }
 }

@@ -104,9 +104,22 @@ initial commit to `main`. A failed branch lookup stops publication. If remote
 `main` already exists, later local commits stay local. Inspect the printed URL
 after any transport failure, including a lost push response.
 
-The marker also records Project creation intent and the confirmed Project node
-ID. On retry the CLI checks for an exact title under the same owner. Duplicate
-titles or a missing previously selected board require inspection of the owner's
-Projects. If creation is still uncertain, inspect the board list before retrying.
+The marker also records the Project selection, creation intent and confirmed
+Project node ID. The first lookup uses the chosen number or exact title under
+the repository owner. A retry follows the recorded board ID even after a rename.
+Duplicate titles on the first lookup or a missing recorded board require
+inspection of the owner's Projects. If creation is still uncertain, inspect the board list before retrying.
 After verifying that creation failed, an administrator may clear only
 `project_creation_pending` in the local marker to authorize a fresh attempt.
+
+A retry preserves the initial commit message and combines the recorded branch
+policy with any additional restrictions you request. It replays pending merge
+options after an interruption. Once the CLI confirms the repository settings
+and branch rules, a plain re-run preserves the current merge choices. Explicit
+merge options can correct a pending selection. A dry-run on a recorded checkout
+reads the marker and shows the effective local choices.
+
+The native branch and PR commands also support retries. Repeating branch
+creation checks the exact target commit. A differing ref stops the command.
+Repeating `pr open` looks up the existing open PR for the head and base, and
+`pr ready` checks the PR's current draft state before requesting review.
