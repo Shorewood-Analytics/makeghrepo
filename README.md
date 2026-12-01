@@ -10,6 +10,19 @@ Its first increment adds transactional offline generation and a genuine
 [numbered platform roadmap](docs/roadmap.md) for the ten-minute working-project
 target, current evidence and remaining scope.
 
+## Python template library
+
+Use the installed `makeghrepo` package to render a project without GitHub access.
+The CLI's `--render` option calls the same library and uses the same module registry.
+
+```python
+from pathlib import Path
+from makeghrepo import plan, render
+
+starter = plan("sample", ["python", "sqlite"], lib=True, license="MIT")
+render(starter, Path("sample"))
+```
+
 ## Install
 
 ```sh

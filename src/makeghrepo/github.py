@@ -102,8 +102,11 @@ def ruleset_body(merge_methods: tuple[str, ...] = DEFAULT_MERGE_METHODS) -> dict
 
 
 def review_ruleset_body(
-    owner_id: int | None, merge_methods: tuple[str, ...] = DEFAULT_MERGE_METHODS,
-    *, no_ci: bool = False, no_pr: bool = False,
+    owner_id: int | None,
+    merge_methods: tuple[str, ...] = DEFAULT_MERGE_METHODS,
+    *,
+    no_ci: bool = False,
+    no_pr: bool = False,
 ) -> dict[str, Any]:
     """PR plus passing ``ci`` for everyone except a personal repository's owner.
 
@@ -159,7 +162,12 @@ def review_ruleset_body(
 
 
 def configure_ruleset(
-    repo: str, merge_methods: tuple[str, ...] = DEFAULT_MERGE_METHODS, *, no_ci: bool = False, no_pr: bool = False, validate_only: bool = False
+    repo: str,
+    merge_methods: tuple[str, ...] = DEFAULT_MERGE_METHODS,
+    *,
+    no_ci: bool = False,
+    no_pr: bool = False,
+    validate_only: bool = False,
 ) -> None:
     """Plan and optionally install creation rules without weakening live policy.
 
@@ -184,7 +192,10 @@ def configure_ruleset(
     ):
         raise GhError("owner push bypass requires a personal repository with a verified owner ID")
 
-    bodies = [ruleset_body(merge_methods), review_ruleset_body(owner_id, merge_methods, no_ci=no_ci, no_pr=no_pr)]
+    bodies = [
+        ruleset_body(merge_methods),
+        review_ruleset_body(owner_id, merge_methods, no_ci=no_ci, no_pr=no_pr),
+    ]
     existing = []
     page = 1
     while True:

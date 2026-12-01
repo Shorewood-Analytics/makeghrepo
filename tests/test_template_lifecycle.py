@@ -22,7 +22,7 @@ DATA = {
     "package_name": "tiny_sdk",
     "github_owner": "someone",
     "languages": ["rust", "shell", "python", "sqlite"],
-    "private": True,
+    "private": False,
     "py_lib": True,
     "year": "2026",
 }

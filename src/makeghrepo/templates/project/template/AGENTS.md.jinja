@@ -9,7 +9,7 @@
 [% if no_ci %]
 - CI is optional as a merge/push requirement. Workflows, security scanning, local checks and release CI gates remain enabled.
 [% elif github_org %]
-- The `ci` check must pass for every change. This organization repository has no bypass.
+- The `ci` check must pass for every change. This organization repository has no direct-push exception for anyone.
 [% elif no_pr %]
 - The `ci` check must pass for agent-authored work, including direct pushes. Agents must not use the owner's bypass.
 [% else %]
@@ -24,7 +24,7 @@
 - The version is the git tag; never edit a version field by hand.
 [% endif %]
 [% if py and not private %]
-- Every merge to `main` is released automatically (next patch version[% if release_assets %], with release artifacts[% endif %]).
+- Every merge to `main` is released automatically (next minor version[% if release_assets %], with release artifacts[% endif %]).
 [% endif %]
 - Shell scripts must use strict POSIX `sh`, validated with ShellCheck sh mode and shfmt POSIX mode.
 - `mise run bump:patch:preview` is read-only; `mise run bump:patch` creates only a local tag from a clean commit. Neither pushes or publishes.

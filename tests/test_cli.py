@@ -42,7 +42,18 @@ def gh(tmp_path, monkeypatch):
 
     monkeypatch.setattr(github, "owner_type", owner_type)
 
-    def configure_all(repo, *, private, push, log, org=False, new_repo=True, merge_methods=None, no_ci=False, no_pr=False):
+    def configure_all(
+        repo,
+        *,
+        private,
+        push,
+        log,
+        org=False,
+        new_repo=True,
+        merge_methods=None,
+        no_ci=False,
+        no_pr=False,
+    ):
         state["policy"] = (no_ci, no_pr)
         state["calls"].append(("configure", repo, private, push is not None, org))
         state["new_repo"].append(new_repo)

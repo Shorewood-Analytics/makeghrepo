@@ -14,7 +14,7 @@ never rewrites generated text or treats an omitted flag as a change of policy.
 Finally, GitHub configuration applies the effective choices to new rules while
 refusing to weaken stricter live policy. That last refusal matters: the marker is
 our retry record, not authority to undo a repository owner's later decisions.
-Rust follows this same flow, with shared templates and offline parity tests.
+The parked native implementation is maintained on the rust branch.
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ from typing import Annotated
 
 import typer
 
-from makeghrepo import config, inputs, names
+from makeghrepo import api, config, inputs, names
 
 app = typer.Typer(add_completion=True, context_settings={"help_option_names": ["-h", "--help"]})
 LANGS = inputs.LANGS
@@ -56,17 +56,6 @@ def _show_version(value: bool) -> None:
 def fail(msg: str) -> typer.Exit:
     typer.secho(msg, fg=typer.colors.RED, err=True)
     return typer.Exit(1)
-
-
-def _project_name(raw: str, langs: list[str]) -> str:
-    name = names.validate_name(names.normalize_name(raw))
-    strict = [lang for lang in langs if LANGS[lang].leading_letter]
-    if strict and not name[0].isalpha():
-        raise ValueError(
-            f"{name!r} can't be a {strict[0]} package name: it must start with a letter. "
-            "Pick another name"
-        )
-    return name
 
 
 def _parse_methods(raw: str | None) -> tuple[str, ...] | None:
@@ -215,7 +204,7 @@ def _dry_run(
         exists = False
     else:
         try:
-            name = _project_name(raw_name, langs)
+            name = inputs.project_name(raw_name, langs)
         except ValueError as exc:
             raise fail(str(exc)) from exc
         dest = config.project_dir(base_dir, saved.layout, plan_owner, name, want_private)
@@ -464,25 +453,22 @@ def main(
 
     if render is not None:
         try:
-            name = _project_name(raw_name if raw_name is not None else "quiet-otter", langs)
-            offline_owner = names.validate_owner(owner if owner is not None else "someone")
-            scaffold.render(render, {
-                "project_name": name,
-                "package_name": names.package_name(name, python="python" in langs),
-                "description": description if description is not None else "a test project",
-                "author_name": author if author is not None else "Test User",
-                "github_owner": offline_owner,
-                "github_org": False,  # offline: no lookup, so previews show the personal text
-                "year": year if year is not None else "2026",
-                "private": bool(private),
-                "no_ci": no_ci,
-                "no_pr": no_pr,
-                "py_lib": lib,
-                "project_license": (project_license or ProjectLicense.NONE).value,
-                "merge_methods": list(merge_methods or config.DEFAULT_MERGE_METHODS),
-                "release_assets": release_assets,
-                "languages": langs,
-            })  # fmt: skip
+            selected = api.plan(
+                raw_name,
+                langs,
+                owner=owner,
+                private=bool(private),
+                lib=lib,
+                license=(project_license or ProjectLicense.NONE).value,
+                description=description,
+                author=author,
+                year=year,
+                no_ci=no_ci,
+                no_pr=no_pr,
+                release_assets=release_assets,
+                merge_methods=merge_methods or config.DEFAULT_MERGE_METHODS,
+            )
+            api.render(selected, render)
         except (ValueError, OSError) as exc:
             raise fail(str(exc)) from exc
         typer.echo(f"rendered {render}")
@@ -629,7 +615,7 @@ def main(
         raise fail(f"{repo} already exists on GitHub")
     else:
         try:
-            _project_name(name, langs)
+            inputs.project_name(name, langs)
         except ValueError as exc:
             raise fail(str(exc)) from exc
         merge_methods = merge_methods or saved.merge_methods or config.DEFAULT_MERGE_METHODS
