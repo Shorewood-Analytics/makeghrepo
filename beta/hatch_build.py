@@ -6,6 +6,9 @@ Neither artifact installs the stable makeghrepo console script.
 """
 
 import json
+import re
+import subprocess
+import tempfile
 from pathlib import Path, PurePosixPath
 
 from hatchling.builders.hooks.plugin.interface import BuildHookInterface
@@ -55,4 +58,39 @@ class CustomBuildHook(BuildHookInterface):
             if not source.is_file():
                 raise RuntimeError(f"missing shared source: {relative}")
             payload[str(source)] = f"{target}/{relative}"
+        # A beta-only installation has no stable distribution metadata. Record
+        # the same template tag or abbreviated Git ID as the stable wheel, and
+        # carry that exact value through a later isolated build from the sdist.
+        stamp = shared / "_template-revision"
+        if not (root / "_shared").is_dir():
+            tag = subprocess.run(
+                ["git", "describe", "--tags", "--exact-match", "--match", "v[0-9]*", "HEAD"],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                check=False,
+            ).stdout.strip()
+            revision = (
+                tag
+                if re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag)
+                else subprocess.check_output(
+                    ["git", "rev-parse", "--short=7", "HEAD"], cwd=root, text=True
+                ).strip()
+            )
+            self._temporary = tempfile.TemporaryDirectory()
+            stamp = Path(self._temporary.name) / "_template-revision"
+            stamp.write_text(revision + "\n")
+        if (
+            stamp.is_symlink()
+            or not stamp.is_file()
+            or not re.fullmatch(
+                r"(?:[0-9a-f]{7,40}|v[0-9]+\.[0-9]+\.[0-9]+)", stamp.read_text().strip()
+            )
+        ):
+            raise RuntimeError("invalid packaged template revision")
+        payload[str(stamp)] = f"{target}/_template-revision"
         build_data.setdefault("force_include", {}).update(payload)
+
+    def finalize(self, version, build_data, artifact_path):
+        if hasattr(self, "_temporary"):
+            self._temporary.cleanup()

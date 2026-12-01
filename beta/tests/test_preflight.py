@@ -123,9 +123,11 @@ class PreflightTests(unittest.TestCase):
         plan = build_plan(Request(words=("sample",), owner="account", root=self.root))
         report = preflight.inspect(
             plan,
-            lambda endpoint: {"id": 123, "login": "account"}
-            if endpoint == "user"
-            else {"id": 456, "full_name": "account/sample", "permissions": {"admin": False}},
+            lambda endpoint: (
+                {"id": 123, "login": "account"}
+                if endpoint == "user"
+                else {"id": 456, "full_name": "account/sample", "permissions": {"admin": False}}
+            ),
         )
         states = {item["capability"]: item["status"] for item in report["observations"]}
         self.assertEqual(states["target"], "observed")
@@ -198,8 +200,15 @@ class PreflightTests(unittest.TestCase):
         destination_root = self.root / "uncreated"
         result = subprocess.run(
             [
-                sys.executable, "-B", "-m", "makeghrepo_beta.cli", "sample", "--preflight",
-                "--root", str(destination_root), "--json",
+                sys.executable,
+                "-B",
+                "-m",
+                "makeghrepo_beta.cli",
+                "sample",
+                "--preflight",
+                "--root",
+                str(destination_root),
+                "--json",
             ],
             env={**os.environ, "PATH": str(probes), "PYTHONDONTWRITEBYTECODE": "1"},
             capture_output=True,

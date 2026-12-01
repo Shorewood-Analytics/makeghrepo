@@ -1,6 +1,5 @@
 """The library resolves the same template options and renders the same files as the CLI."""
 
-
 import golden_snapshots
 import pytest
 from typer.testing import CliRunner

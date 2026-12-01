@@ -198,6 +198,7 @@ def execute(
             pending.append((lock, lock_state, False))
         if not installed and not uncertain:
             pending.extend((path, state, False) for path, state in reversed(created))
+
         def observe_remaining(path):
             # lexists() turns permission/readback errors into False. Distinguish
             # an observed absence from a path whose current state is unknown.

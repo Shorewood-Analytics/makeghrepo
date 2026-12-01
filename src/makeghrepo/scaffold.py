@@ -153,6 +153,9 @@ def template_revision() -> str:
                         and re.fullmatch(r"[a-f0-9]{40}", fields[0])
                     ):
                         return fields[0]
+    stamp = files("makeghrepo") / "_template-revision"
+    if stamp.is_file():
+        return stamp.read_text().strip()
     return _revision_from_version(version("makeghrepo"))
 
 

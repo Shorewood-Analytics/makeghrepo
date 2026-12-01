@@ -213,7 +213,6 @@ def build_plan(request: Request) -> Plan | BootstrapPlan | StatusPlan:
     )
 
 
-
 def absolute_path(path: Path) -> Path:
     _text(str(path), "path")
     result = path.expanduser().absolute()

@@ -16,7 +16,7 @@ from makeghrepo_beta.execute import ExecutionError, execute
 from makeghrepo_beta.journal import Journal, inspect_records, prefix
 from makeghrepo_beta.plan import Request, build_plan
 
-CRASH_CHILD = r'''
+CRASH_CHILD = r"""
 import os
 import sys
 from pathlib import Path
@@ -68,7 +68,7 @@ def render(path, data):
 
 Path.mkdir, Path.rmdir, os.replace, Journal.write = make, remove, move, record
 execute(build_plan(Request(words=("sample",), render=dest)), render)
-'''
+"""
 
 
 class JournalTests(unittest.TestCase):
@@ -92,22 +92,18 @@ class JournalTests(unittest.TestCase):
         self.assertEqual(data["outcome"], "installed")
         self.assertEqual(len(data["plan_sha256"]), 64)
         before = {
-            p: (p.read_bytes(), p.stat().st_mtime_ns)
-            for p in self.root.rglob("*")
-            if p.is_file()
+            p: (p.read_bytes(), p.stat().st_mtime_ns) for p in self.root.rglob("*") if p.is_file()
         }
         with patch("subprocess.Popen", side_effect=AssertionError("process")):
             report = inspect_records(self.dest)
         after = {
-            p: (p.read_bytes(), p.stat().st_mtime_ns)
-            for p in self.root.rglob("*")
-            if p.is_file()
+            p: (p.read_bytes(), p.stat().st_mtime_ns) for p in self.root.rglob("*") if p.is_file()
         }
         self.assertEqual(before, after)
         self.assertEqual(report["records"][0]["observation"], "destination_matches_staged_identity")
         for event in data["events"]:
             if event["status"] == "confirmed":
-                previous = data["events"][:data["events"].index(event)]
+                previous = data["events"][: data["events"].index(event)]
                 self.assertTrue(
                     any(
                         e["path"] == event["path"]
@@ -253,11 +249,7 @@ class JournalTests(unittest.TestCase):
         failed_paths = []
 
         def event(journal, operation, path, state_name, **kwargs):
-            if (
-                operation == "cleanup"
-                and path.name.endswith(".lock")
-                and state_name == "confirmed"
-            ):
+            if operation == "cleanup" and path.name.endswith(".lock") and state_name == "confirmed":
                 failed_paths.append(path)
                 raise OSError("cleanup journal unavailable")
             return original_event(journal, operation, path, state_name, **kwargs)
@@ -327,9 +319,7 @@ class JournalTests(unittest.TestCase):
         records = {item["record"]: item for item in json.loads(output.getvalue())["records"]}
         self.assertEqual(len(records), 2)
         self.assertEqual(records[str(invalid)]["observation"], "invalid_or_unreadable_record")
-        self.assertEqual(
-            records[str(valid)]["observation"], "destination_matches_staged_identity"
-        )
+        self.assertEqual(records[str(valid)]["observation"], "destination_matches_staged_identity")
         self.assertEqual(records[str(valid)]["recorded_outcome"], "installed")
 
         output = io.StringIO()

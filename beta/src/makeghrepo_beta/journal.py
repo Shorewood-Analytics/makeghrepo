@@ -128,7 +128,8 @@ def _read(path: Path, destination: Path) -> dict:
         or len(data["events"]) > 2048
         or not isinstance(data.get("invocation"), str)
         or not re.fullmatch(r"[a-f0-9]{32}", data["invocation"])
-        or path.name not in {
+        or path.name
+        not in {
             f"{prefix(destination)}{data['invocation']}.json",
             f"{prefix(destination)}{data['invocation']}.json.pending",
         }

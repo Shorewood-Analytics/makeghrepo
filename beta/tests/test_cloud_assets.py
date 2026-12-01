@@ -42,7 +42,7 @@ def fixture_wheel(source):
         "makeghrepo_seed/__init__.py": (source, 0o644),
         info + "METADATA": (
             b"Metadata-Version: 2.3\nName: makeghrepo-seed\n"
-            b"Version: 0.0.0\nRequires-Python: >=3.14\n",
+            b"Version: 0.0.0\nRequires-Python: >=3.13\n",
             0o644,
         ),
         info + "WHEEL": (b"Wheel-Version: 1.0\nTag: py3-none-any\nRoot-Is-Purelib: true\n", 0o644),
