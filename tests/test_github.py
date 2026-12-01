@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from makeghrepo import github
+from makeghrepo import config, github
 
 
 @pytest.fixture
@@ -215,7 +215,7 @@ def test_ruleset_does_not_wait_for_slow_project(calls, monkeypatch):
         ruleset_started.wait(0.5)
         project_finished.set()
 
-    def check_ruleset(_):
+    def check_ruleset(_, *args, **policy):
         assert project_started.wait(0.5)
         assert not project_finished.is_set()
         ruleset_started.set()
@@ -489,3 +489,34 @@ def test_organization_bootstrap_pushes_main_before_any_bypass_free_ruleset(calls
     )
     assert failed == ["push main"]
     assert not any("rulesets" in p for p in _paths(calls))
+
+
+# ---- narrowing the merge methods of a new repository (--merge-methods) ----
+
+
+@pytest.mark.parametrize("methods", [("squash",), ("rebase",), ("squash", "rebase")])
+def test_narrowed_methods_are_switched_off_explicitly_on_a_new_repo(methods):
+    settings = github.settings_body(False, True, methods)
+    assert settings["allow_squash_merge"] == ("squash" in methods)
+    assert settings["allow_merge_commit"] is False
+    assert settings["allow_rebase_merge"] == ("rebase" in methods)
+    assert ("squash_merge_commit_title" in settings) == ("squash" in methods)
+
+
+def test_narrowed_methods_never_apply_on_a_rerun_of_an_existing_repo():
+    rerun = github.settings_body(False, False, ("squash",))
+    assert not {"allow_squash_merge", "allow_merge_commit", "allow_rebase_merge"} & set(rerun)
+
+
+def test_review_ruleset_allows_only_the_chosen_methods():
+    (pull,) = [r for r in github.review_ruleset_body(123, ("squash", "rebase"))["rules"]
+               if r["type"] == "pull_request"]  # fmt: skip
+    assert pull["parameters"]["allowed_merge_methods"] == ["squash", "rebase"]
+
+
+def test_linear_history_returns_only_when_merge_commits_are_not_enabled():
+    default = {r["type"] for r in github.ruleset_body()["rules"]}
+    assert "required_linear_history" not in default
+    assert config.DEFAULT_MERGE_METHODS == github.MERGE_METHODS
+    narrowed = {r["type"] for r in github.ruleset_body(("squash",))["rules"]}
+    assert "required_linear_history" in narrowed

@@ -42,9 +42,22 @@ def gh(tmp_path, monkeypatch):
 
     monkeypatch.setattr(github, "owner_type", owner_type)
 
-    def configure_all(repo, *, private, push, log, org=False, new_repo=True):
+    def configure_all(
+        repo,
+        *,
+        private,
+        push,
+        log,
+        org=False,
+        new_repo=True,
+        merge_methods=None,
+        no_ci=False,
+        no_pr=False,
+    ):
+        state["policy"] = (no_ci, no_pr)
         state["calls"].append(("configure", repo, private, push is not None, org))
         state["new_repo"].append(new_repo)
+        state["merge_methods"] = merge_methods
         return state["failed"]
 
     monkeypatch.setattr(github, "configure_all", configure_all)
@@ -691,3 +704,392 @@ def test_resume_lookup_failure_never_pushes_or_configures(tmp_path, gh, monkeypa
     assert "Could not check remote main; refusing to push" in result.output
     assert gh["calls"] == []
     assert gitcli.out(dest, "rev-parse", "HEAD") == before
+
+
+# ---- default owner, onboarding and merge methods ----
+
+
+def _saved(**kwargs):
+    from makeghrepo import config
+
+    config.save(config.Config(**kwargs))
+
+
+def test_new_repo_enables_every_merge_method_and_records_it(tmp_path, gh):
+    assert runner.invoke(app, ["methods"]).exit_code == 0
+    assert gh["merge_methods"] == ("merge", "squash", "rebase")
+    assert gitops.read_marker(tmp_path / "methods")["merge_methods"] == [
+        "merge", "squash", "rebase",
+    ]  # fmt: skip
+    assert gh["new_repo"] == [True]
+
+
+def test_merge_methods_flag_and_saved_default(tmp_path, gh):
+    assert runner.invoke(app, ["one", "--merge-methods", "squash,rebase"]).exit_code == 0
+    assert gh["merge_methods"] == ("squash", "rebase")
+    _saved(merge_methods=("merge",))
+    assert runner.invoke(app, ["two"]).exit_code == 0
+    assert gh["merge_methods"] == ("merge",)
+    assert runner.invoke(app, ["three", "--merge-methods", "all"]).exit_code == 0
+    assert gh["merge_methods"] == ("merge", "squash", "rebase")
+
+
+def test_invalid_merge_methods_stop_before_github(tmp_path, gh):
+    result = runner.invoke(app, ["bad", "--merge-methods", "octopus"])
+    assert result.exit_code == 1
+    assert "octopus" in result.output
+    assert gh["calls"] == []
+
+
+def test_saved_default_owner_is_used_and_flag_and_env_beat_it(tmp_path, gh, monkeypatch):
+    _saved(owner="acme")
+    assert runner.invoke(app, ["one"]).exit_code == 0
+    assert ("configure", "acme/one", False, True, True) in gh["calls"]
+    assert runner.invoke(app, ["two", "--owner", "me"]).exit_code == 0
+    assert ("configure", "me/two", False, True, False) in gh["calls"]
+    monkeypatch.setenv("MAKEGHREPO_OWNER", "me")
+    assert runner.invoke(app, ["three"]).exit_code == 0
+    assert ("configure", "me/three", False, True, False) in gh["calls"]
+
+
+def test_a_broken_config_file_is_an_error_not_a_silent_fallback(tmp_path, gh):
+    from makeghrepo import config
+
+    path = config.config_path()
+    path.write_text('owner = "../evil"\n')
+    result = runner.invoke(app, ["oops"])
+    assert result.exit_code == 1
+    assert gh["calls"] == []
+
+
+def test_configure_saves_an_organization_default(tmp_path, gh):
+    from makeghrepo import config
+
+    result = runner.invoke(app, ["--configure", "--owner", "acme", "--merge-methods", "squash"])
+    assert result.exit_code == 0, result.output
+    assert config.load() == config.Config("acme", ("squash",))
+    assert not gh["calls"] or all(c[0] == "owner_type" for c in gh["calls"])
+
+
+def test_configure_refuses_another_users_account(tmp_path, gh):
+    from makeghrepo import config
+
+    result = runner.invoke(app, ["--configure", "--owner", "someone"])
+    assert result.exit_code == 1
+    assert "another user's account" in result.output
+    assert config.load() == config.Config()
+
+
+def test_configure_without_a_terminal_needs_an_owner(tmp_path, gh):
+    result = runner.invoke(app, ["--configure"])
+    assert result.exit_code == 1
+    assert "--owner" in result.output
+
+
+def test_configure_rejects_project_arguments(tmp_path, gh):
+    result = runner.invoke(app, ["--configure", "thing", "--owner", "acme"])
+    assert result.exit_code == 1
+    assert "only accepts" in result.output
+
+
+def test_configure_offers_the_account_and_organizations(tmp_path, gh, monkeypatch):
+    from makeghrepo import config
+
+    monkeypatch.setattr(github, "user_orgs", lambda: ["acme", "Me"])
+    monkeypatch.setattr("makeghrepo.cli._interactive", lambda: True)
+    result = runner.invoke(app, ["--configure"], input="2\n\n")
+    assert result.exit_code == 0, result.output
+    assert "1. me  (your account)" in result.output
+    assert "2. acme" in result.output
+    assert "Me" not in result.output.replace("Merge", "")  # own account listed once
+    assert config.load() == config.Config("acme", ("merge", "squash", "rebase"))
+
+
+def test_first_interactive_run_asks_where_repos_should_live(tmp_path, gh, monkeypatch):
+    from makeghrepo import config
+
+    monkeypatch.setattr(github, "user_orgs", lambda: ["acme"])
+    monkeypatch.setattr("makeghrepo.cli._interactive", lambda: True)
+    result = runner.invoke(app, ["first"], input="2\n\n")
+    assert result.exit_code == 0, result.output
+    assert "First run" in result.output
+    assert ("configure", "acme/first", False, True, True) in gh["calls"]
+    assert config.load().owner == "acme"
+    gh["calls"].clear()
+    assert runner.invoke(app, ["second"]).exit_code == 0  # no second prompt
+    assert ("configure", "acme/second", False, True, True) in gh["calls"]
+
+
+def test_non_interactive_first_run_keeps_the_personal_default(tmp_path, gh):
+    from makeghrepo import config
+
+    assert runner.invoke(app, ["quiet"]).exit_code == 0
+    assert ("configure", "me/quiet", False, True, False) in gh["calls"]
+    assert not config.config_path().exists()
+
+
+def test_resume_of_a_legacy_marker_leaves_merge_settings_alone_and_refuses_a_change(tmp_path, gh):
+    assert runner.invoke(app, ["old"]).exit_code == 0
+    dest = tmp_path / "old"
+    marker = gitops.read_marker(dest)
+    del marker["merge_methods"]
+    gitops.write_marker(dest, marker)
+    gh["existing"].add("me/old")
+    gh["new_repo"].clear()
+    result = runner.invoke(app, ["old"])
+    assert result.exit_code == 0, result.output
+    assert gh["new_repo"] == [False]  # the live repo's merge settings are never touched
+    result = runner.invoke(app, ["old", "--merge-methods", "all"])
+    assert result.exit_code == 1
+    assert "never changed" in result.output
+
+
+def test_resume_never_reapplies_merge_flags_but_keeps_the_recorded_methods(tmp_path, gh):
+    assert runner.invoke(app, ["kept", "--merge-methods", "squash,rebase"]).exit_code == 0
+    gh["existing"].add("me/kept")
+    gh["new_repo"].clear()
+    assert runner.invoke(app, ["kept"]).exit_code == 0
+    assert gh["new_repo"] == [False]  # someone may have narrowed the live repo since; never widen
+    assert gh["merge_methods"] == ("squash", "rebase")  # only used if the ruleset is still missing
+
+
+def test_dry_run_reports_owner_source_and_methods(tmp_path, gh, request):
+    _saved(owner="acme", merge_methods=("squash", "rebase"))
+    request.getfixturevalue("forbid_effects")  # only after the config exists
+    result = runner.invoke(app, ["plan", "--dry-run"])
+    assert result.exit_code == 0, result.output
+    assert "Owner requested: acme (saved default)" in result.output
+    assert "Merge methods enabled on a new repository: squash, rebase" in result.output
+
+
+# ---- release assets are opt-in ----
+
+
+def test_release_assets_are_off_by_default_and_recorded(tmp_path, gh):
+    assert runner.invoke(app, ["plain", "python"]).exit_code == 0
+    dest = tmp_path / "plain"
+    assert gitops.read_marker(dest)["release_assets"] is False
+    release = (dest / ".github/workflows/release.yml").read_text()
+    assert "upload-artifact" not in release
+    assert "dist/*" not in release
+    auto = (dest / ".github/workflows/auto-release.yml").read_text()
+    assert "upload-artifact" not in auto
+    assert "uv build" not in auto
+
+
+def test_release_assets_flag_attaches_files(tmp_path, gh):
+    assert runner.invoke(app, ["bundled", "python", "--release-assets"]).exit_code == 0
+    dest = tmp_path / "bundled"
+    assert gitops.read_marker(dest)["release_assets"] is True
+    assert "upload-artifact" in (dest / ".github/workflows/release.yml").read_text()
+    assert "dist/*" in (dest / ".github/workflows/auto-release.yml").read_text()
+
+
+def test_private_repos_ship_no_workflows_whatever_the_flags(tmp_path, gh):
+    result = runner.invoke(app, ["hush", "python", "--private", "--release-assets"])
+    assert result.exit_code == 0, result.output
+    dest = tmp_path / "hush"
+    assert not [p for p in (dest / ".github").rglob("*") if p.is_file() and "workflows" in str(p)]
+    assert not (dest / ".github/dependabot.yml").exists()
+
+
+def test_resume_refuses_release_assets_the_repo_was_not_created_with(tmp_path, gh):
+    assert runner.invoke(app, ["later", "python"]).exit_code == 0
+    gh["existing"].add("me/later")
+    result = runner.invoke(app, ["later", "--release-assets"])
+    assert result.exit_code == 1
+    assert "a resume never re-renders" in result.output
+
+
+@pytest.mark.parametrize("flag", ["--release-assets", "--no-ci", "--no-pr"])
+def test_configure_rejects_creation_only_options(gh, flag):
+    result = runner.invoke(app, ["--configure", "--owner", "acme", flag])
+    assert not Path(os.environ["MAKEGHREPO_CONFIG"]).exists()
+    assert result.exit_code == 1
+    assert "only accepts" in result.output
+
+
+def test_dry_run_reports_release_assets(tmp_path, gh):
+    assert "Release assets attached to releases: no (default)" in (
+        runner.invoke(app, ["p", "--dry-run"]).output
+    )
+    assert "Release assets attached to releases: yes" in (
+        runner.invoke(app, ["p", "--dry-run", "--release-assets"]).output
+    )
+
+
+# ---- where projects live, and default visibility ----
+
+
+def test_layout_owner_puts_projects_under_the_owner_folder(tmp_path, gh):
+    _saved(owner="acme", layout="owner")
+    assert runner.invoke(app, ["thing"]).exit_code == 0
+    assert (tmp_path / "acme" / "thing" / ".git").is_dir()
+    assert not (tmp_path / "thing").exists()
+
+
+def test_layout_owner_visibility_splits_public_and_private(tmp_path, gh):
+    _saved(owner="acme", layout="owner-visibility")
+    assert runner.invoke(app, ["pub"]).exit_code == 0
+    assert runner.invoke(app, ["priv", "--private"]).exit_code == 0
+    assert (tmp_path / "acme" / "public" / "pub" / ".git").is_dir()
+    assert (tmp_path / "acme" / "private" / "priv" / ".git").is_dir()
+
+
+def test_saved_base_dir_is_used_when_the_env_var_is_not_set(tmp_path, gh, monkeypatch):
+    monkeypatch.delenv("MAKEGHREPO_DIR")
+    _saved(base_dir=str(tmp_path / "elsewhere"))
+    assert runner.invoke(app, ["moved"]).exit_code == 0
+    assert (tmp_path / "elsewhere" / "moved" / ".git").is_dir()
+
+
+def test_saved_visibility_default_and_explicit_overrides(tmp_path, gh):
+    _saved(visibility="private")
+    assert runner.invoke(app, ["quiet"]).exit_code == 0
+    assert gitops.read_marker(tmp_path / "quiet")["private"] is True
+    assert runner.invoke(app, ["loud", "--public"]).exit_code == 0
+    assert gitops.read_marker(tmp_path / "loud")["private"] is False
+    _saved(visibility="public")
+    assert runner.invoke(app, ["plain"]).exit_code == 0
+    assert gitops.read_marker(tmp_path / "plain")["private"] is False
+
+
+def test_legacy_flat_project_is_resumed_in_place_after_choosing_a_layout(tmp_path, gh):
+    assert runner.invoke(app, ["old", "--owner", "acme"]).exit_code == 0  # flat, no config
+    gh["existing"].add("acme/old")
+    _saved(owner="acme", layout="owner")
+    result = runner.invoke(app, ["old"])
+    assert result.exit_code == 0, result.output
+    assert "resuming" in result.output
+    assert str(tmp_path / "old") in result.output
+    assert not (tmp_path / "acme").exists()  # nothing was moved or duplicated
+
+
+def test_unrelated_flat_folder_is_not_adopted_by_a_non_flat_layout(tmp_path, gh):
+    (tmp_path / "pdf").mkdir()
+    (tmp_path / "pdf" / "notes.txt").write_text("someone else's work")
+    _saved(owner="acme", layout="owner")
+    assert runner.invoke(app, ["pdf"]).exit_code == 0
+    assert (tmp_path / "acme" / "pdf" / ".git").is_dir()
+    assert (tmp_path / "pdf" / "notes.txt").read_text() == "someone else's work"
+
+
+def test_a_project_in_two_places_is_refused(tmp_path, gh):
+    assert runner.invoke(app, ["twin", "--owner", "acme"]).exit_code == 0
+    gh["existing"].add("acme/twin")
+    (tmp_path / "acme" / "twin").mkdir(parents=True)
+    _saved(owner="acme", layout="owner")
+    result = runner.invoke(app, ["twin"])
+    assert result.exit_code == 1
+    assert "more than one place" in result.output
+
+
+def test_resume_refuses_a_public_flag_on_a_private_project(tmp_path, gh):
+    assert runner.invoke(app, ["hid", "--private"]).exit_code == 0
+    gh["existing"].add("me/hid")
+    result = runner.invoke(app, ["hid", "--public"])
+    assert result.exit_code == 1
+    assert "created private" in result.output
+
+
+def test_configure_saves_location_settings_and_keeps_the_rest(tmp_path, gh):
+    from makeghrepo import config
+
+    _saved(merge_methods=("squash",))
+    result = runner.invoke(
+        app,
+        ["--configure", "--owner", "acme", "--layout", "owner", "--visibility", "public",
+         "--base-dir", str(tmp_path / "gh")],
+    )  # fmt: skip
+    assert result.exit_code == 0, result.output
+    assert config.load() == config.Config(
+        "acme", ("squash",), str(tmp_path / "gh"), "owner", "public"
+    )
+
+
+@pytest.mark.parametrize("flag", [["--layout", "owner"], ["--visibility", "private"]])
+def test_location_flags_require_configure(tmp_path, gh, flag):
+    result = runner.invoke(app, ["thing", *flag])
+    assert result.exit_code == 1
+    assert "require --configure" in result.output
+
+
+def test_configure_rejects_a_bad_layout(tmp_path, gh):
+    result = runner.invoke(app, ["--configure", "--owner", "acme", "--layout", "sideways"])
+    assert result.exit_code == 1
+    assert "invalid layout" in result.output
+
+
+def test_dry_run_shows_the_resolved_location_and_visibility(tmp_path, gh):
+    _saved(owner="acme", layout="owner-visibility", visibility="private")
+    out = runner.invoke(app, ["plan", "-n"]).output
+    assert str(tmp_path / "acme" / "private" / "plan") in out
+    assert "Visibility saved default: private" in out
+    out = runner.invoke(app, ["plan", "-n", "--public"]).output
+    assert str(tmp_path / "acme" / "public" / "plan") in out
+    assert "Visibility requested: public" in out
+
+
+@pytest.mark.parametrize(
+    "no_ci,no_pr", [(False, False), (True, False), (False, True), (True, True)]
+)
+def test_creation_policy_persists_across_resume(tmp_path, gh, no_ci, no_pr):
+    args = ["policy", *(["--no-ci"] if no_ci else []), *(["--no-pr"] if no_pr else [])]
+    assert runner.invoke(app, args).exit_code == 0
+    dest = tmp_path / "policy"
+    assert gh["policy"] == (no_ci, no_pr)
+    marker_before = (dest / ".git/makeghrepo.json").read_bytes()
+    marker = gitops.read_marker(dest)
+    assert (marker["no_ci"], marker["no_pr"]) == (no_ci, no_pr)
+    result = runner.invoke(app, ["policy"])
+    assert result.exit_code == 0, result.output
+    assert gh["policy"] == (no_ci, no_pr)
+    assert (dest / ".git/makeghrepo.json").read_bytes() == marker_before
+
+
+@pytest.mark.parametrize("option", ["--no-ci", "--no-pr"])
+def test_conflicting_creation_policy_is_rejected_before_mutation(tmp_path, gh, option):
+    assert runner.invoke(app, ["policy"]).exit_code == 0
+    gh["calls"].clear()
+    result = runner.invoke(app, ["policy", option])
+    assert result.exit_code == 1 and "a resume never changes creation policy" in result.output
+    assert not gh["calls"]
+
+
+def test_legacy_policy_defaults_remain_enforced(tmp_path, gh):
+    assert runner.invoke(app, ["policy"]).exit_code == 0
+    dest = tmp_path / "policy"
+    marker = gitops.read_marker(dest)
+    del marker["no_ci"], marker["no_pr"]
+    gitops.write_marker(dest, marker)
+    assert runner.invoke(app, ["policy"]).exit_code == 0
+    assert gh["policy"] == (False, False)
+    gh["calls"].clear()
+    result = runner.invoke(app, ["policy", "--no-ci"])
+    assert result.exit_code == 1 and not gh["calls"]
+
+
+@pytest.mark.parametrize("key", ["no_ci", "no_pr"])
+@pytest.mark.parametrize("value", [None, 0, "false", []])
+def test_invalid_policy_marker_stops_before_mutation(tmp_path, gh, key, value):
+    assert runner.invoke(app, ["policy"]).exit_code == 0
+    dest = tmp_path / "policy"
+    gitops.write_marker(dest, {**gitops.read_marker(dest), key: value})
+    gh["calls"].clear()
+    result = runner.invoke(app, ["policy"])
+    assert result.exit_code == 1 and "invalid recorded creation policy" in result.output
+    assert not gh["calls"]
+
+
+@pytest.mark.parametrize("options", [["--no-ci"], ["--no-pr"], ["--no-ci", "--no-pr"]])
+def test_private_rejects_opt_out_before_creation(tmp_path, gh, options):
+    result = runner.invoke(app, ["policy", "--private", *options])
+    assert result.exit_code == 1 and "only apply to public" in result.output
+    assert not gh["calls"] and not (tmp_path / "policy").exists()
+
+
+def test_resume_private_rejects_opt_out_without_repeating_private(tmp_path, gh):
+    assert runner.invoke(app, ["policy", "--private"]).exit_code == 0
+    gh["calls"].clear()
+    result = runner.invoke(app, ["policy", "--no-ci"])
+    assert result.exit_code == 1 and not gh["calls"]

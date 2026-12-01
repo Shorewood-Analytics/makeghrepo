@@ -461,7 +461,7 @@ def _validate_wheel(data: bytes, source: bytes) -> None:
         "unexpected wheel code",
     )
     message = BytesParser().parsebytes(wheel[metadata + "METADATA"][0])
-    identity = {"Name": PACKAGE, "Version": "0.0.0", "Requires-Python": ">=3.14"}
+    identity = {"Name": PACKAGE, "Version": "0.0.0", "Requires-Python": ">=3.13"}
     for field, expected in identity.items():
         require(message.get_all(field) == [expected], f"wheel {field} mismatch")
     require(message.get_all("Requires-Dist") is None, "unexpected runtime dependencies")

@@ -57,6 +57,7 @@ def environment(root: Path) -> dict[str, str]:
         "TMPDIR": str(root),
         "LANG": "C.UTF-8",
         "UV_CACHE_DIR": str(root / "cache"),
+        "UV_PYTHON": sys.executable,
         "UV_PROJECT_ENVIRONMENT": str(root / "project-env"),
         "UV_PYTHON_DOWNLOADS": "never",
         "UV_NO_CONFIG": "1",

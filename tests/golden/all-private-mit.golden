@@ -3,6 +3,132 @@
 BUNDLE_PATH: "vendor/bundle"
 
 ### END
+### FILE .copier-answers.yml exec=0 bytes=2277 encoding=utf-8
+{
+  "_commit": "v0.0.0",
+  "_src_path": "https://github.com/Shorewood-Analytics/makeghrepo.git",
+  "author_name": "Test User",
+  "ci_jobs": [
+    "python",
+    "rust",
+    "swift",
+    "js",
+    "css",
+    "cmake",
+    "api",
+    "postgres",
+    "sql",
+    "docker",
+    "shell",
+    "go",
+    "ts",
+    "ruby",
+    "sqlite"
+  ],
+  "codeql_entries": [
+    {
+      "build_mode": "none",
+      "language": "python",
+      "os": "ubuntu-latest"
+    },
+    {
+      "build_mode": "none",
+      "language": "javascript-typescript",
+      "os": "ubuntu-latest"
+    },
+    {
+      "build_mode": "autobuild",
+      "language": "go",
+      "os": "ubuntu-latest"
+    },
+    {
+      "build_mode": "none",
+      "language": "rust",
+      "os": "ubuntu-latest"
+    },
+    {
+      "build_mode": "none",
+      "language": "ruby",
+      "os": "ubuntu-latest"
+    },
+    {
+      "build_mode": "none",
+      "language": "c-cpp",
+      "os": "ubuntu-latest"
+    },
+    {
+      "build_mode": "autobuild",
+      "language": "swift",
+      "os": "macos-latest"
+    }
+  ],
+  "dependabot_ecosystems": [
+    "github-actions",
+    "uv",
+    "cargo",
+    "gomod",
+    "swift",
+    "bundler",
+    "npm",
+    "docker",
+    "docker-compose"
+  ],
+  "description": "a test project",
+  "github_org": false,
+  "github_owner": "someone",
+  "languages": [
+    "python",
+    "rust",
+    "swift",
+    "js",
+    "css",
+    "c",
+    "cpp",
+    "objc",
+    "objcpp",
+    "api",
+    "postgres",
+    "sql",
+    "docker",
+    "shell",
+    "go",
+    "ts",
+    "ruby",
+    "sqlite"
+  ],
+  "merge_methods": [
+    "merge",
+    "squash",
+    "rebase"
+  ],
+  "no_ci": false,
+  "no_pr": false,
+  "npm_dev": {
+    "@eslint/js": "^10",
+    "@types/node": "^24",
+    "eslint": "^10",
+    "globals": "^17",
+    "stylelint": "^17",
+    "stylelint-config-standard": "^40",
+    "typescript": "^5.9"
+  },
+  "npm_scripts": {
+    "lint": "eslint src test eslint.config.js",
+    "lint:css": "stylelint \"styles/**/*.css\"",
+    "test": "node --test \"test/**/*.test.js\"",
+    "test:ts": "node --test \"test/**/*.test.ts\"",
+    "typecheck": "tsc --noEmit"
+  },
+  "package_name": "quiet_otter",
+  "private": true,
+  "project_license": "MIT",
+  "project_name": "quiet-otter",
+  "py_lib": false,
+  "release_assets": false,
+  "year": "2026"
+}
+
+### END
 ### FILE .dockerignore exec=0 bytes=84 encoding=utf-8
 .git
 .github
@@ -104,92 +230,6 @@ body:
         - [ ]
 
 ### END
-### FILE .github/dependabot.yml exec=0 bytes=1564 encoding=utf-8
-version: 2
-updates:
-  - package-ecosystem: github-actions
-    directory: /
-    schedule:
-      interval: weekly
-    cooldown:
-      default-days: 7
-    groups:
-      github-actions:
-        patterns: ["*"]
-  - package-ecosystem: uv
-    directory: /
-    schedule:
-      interval: weekly
-    cooldown:
-      default-days: 7
-    groups:
-      uv:
-        patterns: ["*"]
-  - package-ecosystem: cargo
-    directory: /
-    schedule:
-      interval: weekly
-    cooldown:
-      default-days: 7
-    groups:
-      cargo:
-        patterns: ["*"]
-  - package-ecosystem: gomod
-    directory: /
-    schedule:
-      interval: weekly
-    cooldown:
-      default-days: 7
-    groups:
-      gomod:
-        patterns: ["*"]
-  - package-ecosystem: swift
-    directory: /
-    schedule:
-      interval: weekly
-    cooldown:
-      default-days: 7
-    groups:
-      swift:
-        patterns: ["*"]
-  - package-ecosystem: bundler
-    directory: /
-    schedule:
-      interval: weekly
-    cooldown:
-      default-days: 7
-    groups:
-      bundler:
-        patterns: ["*"]
-  - package-ecosystem: npm
-    directory: /
-    schedule:
-      interval: weekly
-    cooldown:
-      default-days: 7
-    groups:
-      npm:
-        patterns: ["*"]
-  - package-ecosystem: docker
-    directory: /
-    schedule:
-      interval: weekly
-    cooldown:
-      default-days: 7
-    groups:
-      docker:
-        patterns: ["*"]
-  - package-ecosystem: docker-compose
-    directory: /
-    schedule:
-      interval: weekly
-    cooldown:
-      default-days: 7
-    groups:
-      docker-compose:
-        patterns: ["*"]
-
-### END
 ### FILE .github/pull_request_template.md exec=0 bytes=276 encoding=utf-8
 ## What
 
@@ -205,332 +245,6 @@ Closes #
 ## Notes
 
 <!-- Anything reviewers (human or AI) should know: risks, follow-ups, screenshots. -->
-
-### END
-### FILE .github/workflows/ci.yml exec=0 bytes=7347 encoding=utf-8
-name: CI
-
-on:
-  push:
-    branches: [main]
-  pull_request:
-  workflow_dispatch:
-
-permissions:
-  contents: read
-
-concurrency:
-  # Only PR runs share a group. Every push/dispatch gets its own group so a
-  # newer merge cannot replace a pending ci run that auto-release needs.
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
-jobs:
-  repo:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: No junk, databases or secrets committed
-        run: |
-          bad=$(git ls-files | grep -Ei '(^|/)(\.DS_Store|\.env(\..+)?|[^/]+\.(db|sqlite3?|duckdb|pem|key|p12|pfx))$' | grep -v '\.env\.example$' || true)
-          if [ -n "$bad" ]; then echo "::error::remove from git: $bad"; exit 1; fi
-
-  python:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install uv
-        run: |
-          pipx install uv
-          pipx environment --value PIPX_BIN_DIR >> "$GITHUB_PATH"
-      - run: uv sync --locked
-      - run: uv run ruff format --check
-      - run: uv run ruff check --output-format=github
-      - run: uv run pytest
-      - run: uv audit --locked --preview-features audit-command
-      - run: uv build
-
-  rust:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: rustup component add clippy rustfmt
-      - run: cargo fmt --check
-      - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo test
-
-  swift:
-    runs-on: ubuntu-latest
-    # ubuntu-latest has no Swift toolchain (none at all from Ubuntu 26.04), so the
-    # job runs inside the official image, pinned by digest (swift:6.4.0-noble).
-    container: swift:6.4.0-noble@sha256:64bab762bc73a3fda6d9ebc559258bd6d7660c10a705bb25ecacad2f99d066f9
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: swift build
-      - run: swift test
-
-  js:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: npm ci
-      - run: npm run lint
-      - run: npm test
-      - run: npm audit --audit-level=high
-
-  css:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: npm ci
-      - run: npm run lint:css
-
-  cmake:
-    runs-on: macos-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: cmake -S . -B build
-      - run: cmake --build build
-      - run: ctest --test-dir build --output-on-failure
-
-  api:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: npx --yes @stoplight/spectral-cli lint openapi.yaml --fail-severity=warn
-
-  postgres:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_USER: app
-          POSTGRES_PASSWORD: app
-          POSTGRES_DB: app
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U app" --health-interval 2s --health-retries 15
-    env:
-      PGHOST: localhost
-      PGUSER: app
-      PGPASSWORD: app
-      PGDATABASE: app
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Apply migrations in order
-        run: for f in db/migrations/*.sql; do psql -v ON_ERROR_STOP=1 -f "$f"; done
-
-  sql:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install uv
-        run: |
-          pipx install uv
-          pipx environment --value PIPX_BIN_DIR >> "$GITHUB_PATH"
-      - run: uvx sqlfluff lint sql db
-
-  docker:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: docker run --rm -i hadolint/hadolint < Dockerfile
-      - run: docker build -t quiet-otter .
-
-  shell:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: git ls-files -z '*.sh' | xargs -0 shellcheck
-
-  go:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: test -z "$(gofmt -l .)"
-      - run: go vet ./...
-      - run: go test -race ./...
-      - run: go build ./...
-
-  ts:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: 24
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm run test:ts
-
-  ruby:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Ruby 3.4 from the runner tool cache
-        run: |
-          bin="$(printf '%s\n' "$RUNNER_TOOL_CACHE"/Ruby/3.4.*/*/bin | sort -V | tail -1)"
-          test -x "$bin/bundle" || { echo "::error::no Ruby 3.4 with bundler under $RUNNER_TOOL_CACHE/Ruby"; exit 1; }
-          echo "$bin" >> "$GITHUB_PATH"
-      - run: bundle install
-      - run: bundle exec rubocop
-      - run: bundle exec rake test
-
-  sqlite:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Schema applies to an empty database
-        run: |
-          sqlite3 -bail :memory: ".read sqlite/schema.sql"
-
-  # The single required check in the branch ruleset. It passes only if every job above passed.
-  ci:
-    if: always()
-    needs: [repo, python, rust, swift, js, css, cmake, api, postgres, sql, docker, shell, go, ts, ruby, sqlite]
-    runs-on: ubuntu-latest
-    steps:
-      - run: test "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped') }}" = false
-
-### END
-### FILE .github/workflows/release.yml exec=0 bytes=3134 encoding=utf-8
-name: Release
-
-# Publish: push a tag, e.g. `git tag v0.1.1 && git push --tags`.
-on:
-  push:
-    tags: ["v*"]
-
-permissions:
-  contents: read
-
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Install uv
-        run: |
-          pipx install uv
-          pipx environment --value PIPX_BIN_DIR >> "$GITHUB_PATH"
-      - name: Tag matches computed project version
-        run: test "$(uvx uv-dynamic-versioning)" = "${GITHUB_REF_NAME#v}"
-      - run: uv sync --locked
-      - run: uv run pytest
-      - run: uv audit --locked --preview-features audit-command
-      - run: uv build
-      - name: Tag matches Cargo.toml version
-        run: test "v$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["packages"][0]["version"])')" = "$GITHUB_REF_NAME"
-      - run: cargo test
-      - name: Build release binary
-        run: |
-          cargo build --release
-          mkdir -p dist
-          cp "target/release/quiet-otter" "dist/quiet-otter-$(uname -m)-linux"
-          (cd dist && sha256sum -- * > SHA256SUMS)
-      - run: go test ./...
-      - name: Build release binaries (linux amd64 + arm64, static)
-        run: |
-          mkdir -p dist
-          for arch in amd64 arm64; do
-            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -o "dist/quiet-otter-linux-$arch" .
-          done
-          (cd dist && sha256sum -- * > SHA256SUMS)
-      - name: Ruby 3.4 from the runner tool cache
-        run: |
-          bin="$(printf '%s\n' "$RUNNER_TOOL_CACHE"/Ruby/3.4.*/*/bin | sort -V | tail -1)"
-          test -x "$bin/bundle" || { echo "::error::no Ruby 3.4 with bundler under $RUNNER_TOOL_CACHE/Ruby"; exit 1; }
-          echo "$bin" >> "$GITHUB_PATH"
-      - run: bundle install
-      - run: bundle exec rake test
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: 24
-      - run: npm ci --ignore-scripts
-      - name: Pack the release tarball
-        run: |
-          mkdir -p dist
-          npm pack --ignore-scripts --pack-destination dist
-          (cd dist && sha256sum -- * > SHA256SUMS)
-      - name: Upload release assets
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: release-assets
-          path: dist
-          if-no-files-found: error
-
-  publish:
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: write
-    steps:
-      - name: Download release assets
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: release-assets
-          path: dist
-      - name: Publish GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes dist/*
 
 ### END
 ### FILE .gitignore exec=0 bytes=1760 encoding=utf-8
@@ -694,8 +408,72 @@ postgres-data/
 .docker/
 
 ### END
+### FILE .makeghrepo/bump_version.py exec=0 bytes=2396 encoding=utf-8
+"""Create one local patch tag for a clean commit; never push or publish."""
+
+import argparse
+import re
+import shutil
+import subprocess
+import sys
+
+STABLE = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
+
+
+def git(*args: str) -> str:
+    executable = shutil.which("git")
+    if executable is None:
+        raise ValueError("Git is required for version tags")
+    return subprocess.check_output(  # noqa: S603 -- fixed Git executable and structured arguments
+        [executable, *args], text=True, stderr=subprocess.PIPE
+    ).strip()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dry-run", action="store_true", help="print the next tag; change nothing")
+    args = parser.parse_args()
+    try:
+        head = git("rev-parse", "HEAD")
+        existing = [t for t in git("tag", "--points-at", head).splitlines() if STABLE.fullmatch(t)]
+        if len(existing) > 1:
+            raise ValueError("HEAD has multiple stable tags; resolve them manually")
+        if existing:
+            print(f"Already tagged {existing[0]}; no changes")
+            return 0
+        versions = [
+            tuple(map(int, match.groups()))
+            for tag in git("tag", "--merged", head).splitlines()
+            if (match := STABLE.fullmatch(tag))
+        ]
+        major, minor, patch = max(versions, default=(0, 0, 0))
+        tag = f"v{major}.{minor}.{patch + 1}"
+        # An existing tag on an unrelated branch must never be moved or reused.
+        if tag in git("tag", "--list").splitlines():
+            raise ValueError(f"{tag} already exists on another commit")
+        if args.dry_run:
+            print(f"Would create local tag {tag} at {head}; nothing pushed or published")
+            return 0
+        if git("status", "--porcelain"):
+            raise ValueError(
+                "working tree must be clean; commit through the normal PR workflow first"
+            )
+        if git("rev-parse", "HEAD") != head:
+            raise ValueError("HEAD changed while planning; run the command again")
+        git("tag", "-a", tag, "-m", tag, head)
+        print(f"Created local tag {tag}; nothing pushed or published")
+        return 0
+    except (subprocess.CalledProcessError, ValueError) as error:
+        print(f"bump:patch: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+
+### END
 ### FILE .python-version exec=0 bytes=5 encoding=utf-8
-3.14
+3.15
 
 ### END
 ### FILE .rubocop.yml exec=0 bytes=119 encoding=utf-8
@@ -727,7 +505,7 @@ capitalisation_policy = lower
 }
 
 ### END
-### FILE AGENTS.md exec=0 bytes=1342 encoding=utf-8
+### FILE AGENTS.md exec=0 bytes=2031 encoding=utf-8
 # quiet-otter
 
 - Agents must work on a branch and open a PR (`gh pr create --fill`); never push directly to `main` or use the owner's bypass, even when authenticated as the owner.
@@ -735,24 +513,32 @@ capitalisation_policy = lower
 - Never commit secrets, `.env` files, databases or `.DS_Store` (see `.gitignore`; CI rejects them).
 - Python: use **uv** only (`uv add`, `uv run`). Never pip.
 - The version is the git tag; never edit a version field by hand.
+- Shell scripts must use strict POSIX `sh`, validated with ShellCheck sh mode and shfmt POSIX mode.
+- `mise run bump:patch:preview` is read-only; `mise run bump:patch` creates only a local tag from a clean commit. Neither pushes or publishes.
+- Keep `.copier-answers.yml` tracked. Update templates only on a clean branch and review the diff; never enable untrusted template hooks.
 - Before committing, run:
 
 ```sh
 uv run ruff format && uv run ruff check && uv run pytest && uv audit --preview-features audit-command
 cargo fmt && cargo clippy --all-targets -- -D warnings && cargo test
-swift build && swift test
+swift build && swift test && swift run quiet-otter --version
 npm run lint && npm test
 npm run lint:css
 cmake -S . -B build && cmake --build build && ctest --test-dir build
-npx @stoplight/spectral-cli lint openapi.yaml
+# Validate the OpenAPI contract. Implement the API server separately.
+npx --yes @stoplight/spectral-cli@6.16.3 lint openapi.yaml --fail-severity=warn
 docker compose up -d db   # local Postgres; migrations in db/migrations run on first start
 uvx sqlfluff lint sql db
-docker build -t quiet-otter . && docker compose up -d app   # data volume: appdata:/data
-shellcheck scripts/*.sh
+hadolint Dockerfile
+# To start the app with its data volume, run: docker compose up --build app
+shellcheck -s sh scripts/*.sh
+shfmt -ln posix -d scripts/*.sh
 gofmt -l . && go vet ./... && go test ./...
+# TypeScript uses tsc for static checks. ESLint checks JavaScript files.
 npm run typecheck && npm run test:ts
 bundle exec rubocop && bundle exec rake test
-sqlite3 -bail :memory: ".read sqlite/schema.sql"   # the app opens ${APP_DATA:-.}/app.db
+# Your application must open a database and apply the schema. This check uses memory only.
+sqlite3 -bail :memory: ".read sqlite/schema.sql"
 ```
 
 ### END
@@ -797,13 +583,18 @@ license = "MIT"
 pedantic = { level = "warn", priority = -1 }
 
 ### END
-### FILE Dockerfile exec=0 bytes=282 encoding=utf-8
-FROM ghcr.io/astral-sh/uv:python3.14-bookworm-slim
+### FILE Dockerfile exec=0 bytes=694 encoding=utf-8
+FROM python:3.15-slim-bookworm
+COPY --from=ghcr.io/astral-sh/uv:0.12.23 /uv /uvx /usr/local/bin/
 WORKDIR /app
-ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy
+# The image's own Python is the interpreter: never download another one here.
+ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never UV_PYTHON_PREFERENCE=only-system
 COPY pyproject.toml uv.lock README.md ./
 COPY src ./src
 RUN uv sync --locked --no-dev
+# Create and hand over /data BEFORE declaring the volume: a fresh named volume copies the
+# directory's owner from the image, and a root-owned one is unwritable by the non-root user.
+RUN mkdir -p /data && chown 65534:65534 /data
 ENV APP_DATA=/data
 VOLUME ["/data"]
 USER 65534:65534
@@ -844,14 +635,21 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ### END
-### FILE Package.swift exec=0 bytes=356 encoding=utf-8
+### FILE Package.swift exec=0 bytes=715 encoding=utf-8
 // swift-tools-version: 6.0
 import PackageDescription
 
 let package = Package(
     name: "quiet_otter",
+    // String.contains(_:) (used by the tests) needs macOS 13; SwiftPM's default is 12.
+    platforms: [.macOS(.v13)],
+    products: [
+        .library(name: "quiet_otter", targets: ["quiet_otter"]),
+        .executable(name: "quiet-otter", targets: ["quiet_otterCLI"])
+    ],
     targets: [
         .target(name: "quiet_otter"),
+        .executableTarget(name: "quiet_otterCLI", dependencies: ["quiet_otter"]),
         .testTarget(
             name: "quiet_otterTests",
             dependencies: ["quiet_otter"]
@@ -861,34 +659,62 @@ let package = Package(
 )
 
 ### END
-### FILE README.md exec=0 bytes=1081 encoding=utf-8
+### FILE README.md exec=0 bytes=2446 encoding=utf-8
 # quiet-otter
 
 a test project
 
 ## Checks
 
-Run these before opening a PR. CI runs the same ones.
+Run these checks locally before opening a PR.
 
 ```sh
 uv run ruff format && uv run ruff check && uv run pytest && uv audit --preview-features audit-command
 cargo fmt && cargo clippy --all-targets -- -D warnings && cargo test
-swift build && swift test
+swift build && swift test && swift run quiet-otter --version
 npm run lint && npm test
 npm run lint:css
 cmake -S . -B build && cmake --build build && ctest --test-dir build
-npx @stoplight/spectral-cli lint openapi.yaml
+# Validate the OpenAPI contract. Implement the API server separately.
+npx --yes @stoplight/spectral-cli@6.16.3 lint openapi.yaml --fail-severity=warn
 docker compose up -d db   # local Postgres; migrations in db/migrations run on first start
 uvx sqlfluff lint sql db
-docker build -t quiet-otter . && docker compose up -d app   # data volume: appdata:/data
-shellcheck scripts/*.sh
+hadolint Dockerfile
+# To start the app with its data volume, run: docker compose up --build app
+shellcheck -s sh scripts/*.sh
+shfmt -ln posix -d scripts/*.sh
 gofmt -l . && go vet ./... && go test ./...
+# TypeScript uses tsc for static checks. ESLint checks JavaScript files.
 npm run typecheck && npm run test:ts
 bundle exec rubocop && bundle exec rake test
-sqlite3 -bail :memory: ".read sqlite/schema.sql"   # the app opens ${APP_DATA:-.}/app.db
+# Your application must open a database and apply the schema. This check uses memory only.
+sqlite3 -bail :memory: ".read sqlite/schema.sql"
 ```
 
 GitHub Actions is disabled and no ruleset is installed for this private repo on GitHub Free. Run checks locally. Agents still work on branches and open PRs (see `AGENTS.md`).
+
+## Local patch versions
+
+Install mise, then run `mise run bump:patch:preview` to inspect the next patch tag.
+`mise run bump:patch` requires a clean working tree and creates an annotated local
+`vMAJOR.MINOR.PATCH` tag. It does not commit, push, enable Actions, or publish a
+release. An existing stable tag on HEAD is reused, so retries do not bump twice.
+Follow this project's existing review/release policy before publishing anything.
+
+## Template updates
+
+`.copier-answers.yml` records public inputs and a pinned template source/revision.
+Keep it in Git. On a clean update branch, inspect a template change first:
+
+```sh
+uvx --from copier==9.19.1 copier update --vcs-ref <reviewed-tag-or-commit> \
+  --pretend --overwrite --skip-tasks
+```
+
+Then run the same command without `--pretend`, review all changes/conflicts, and
+run the project checks before opening a PR. Do not add `--trust`. Preserve local
+edits; a successful render alone is not proof that an update or release works.
+Template updates retain the existing stack; changing stacks needs fresh planning.
 
 ### END
 ### FILE Rakefile exec=0 bytes=189 encoding=utf-8
@@ -912,13 +738,56 @@ Please report vulnerabilities privately via
 Do not open public issues for security problems.
 
 ### END
-### FILE Sources/quiet_otter/quiet_otter.swift exec=0 bytes=67 encoding=utf-8
+### FILE Sources/quiet_otter/quiet_otter.swift exec=0 bytes=1162 encoding=utf-8
+/// The library: everything the command line does lives here so it is unit-tested
+/// without launching a subprocess. The executable target only forwards to `run`.
+
+public let version = "dev"  // the release tag is the version; nothing to edit by hand
+
 public func greeting() -> String {
     "Hello from quiet-otter!"
 }
 
+public let usage = """
+    usage: quiet-otter [greet [NAME]] | --version | --help
+
+    commands:
+      greet [NAME]   print a greeting (the default command)
+      --version, -V  print the version
+      --help, -h     print this help
+    """
+
+/// Runs the command line (without the program name). `status` is the process exit
+/// code: 0 on success, 2 for a usage error.
+public func run(_ arguments: [String]) -> (output: String, status: Int32) {
+    switch arguments.first {
+    case nil, "greet":
+        let name = arguments.dropFirst().first
+        return (name.map { "Hello, \($0)!" } ?? greeting(), 0)
+    case "--version", "-V":
+        return ("quiet-otter \(version)", 0)
+    case "--help", "-h", "help":
+        return (usage, 0)
+    case let unknown?:
+        return ("error: unknown command '\(unknown)'\n\n\(usage)", 2)
+    }
+}
+
 ### END
-### FILE SwiftTests/quiet_otterTests/quiet_otterTests.swift exec=0 bytes=117 encoding=utf-8
+### FILE Sources/quiet_otterCLI/main.swift exec=0 bytes=247 encoding=utf-8
+import Foundation
+import quiet_otter
+
+let result = run(Array(CommandLine.arguments.dropFirst()))
+if result.status == 0 {
+    print(result.output)
+} else {
+    FileHandle.standardError.write(Data((result.output + "\n").utf8))
+}
+exit(result.status)
+
+### END
+### FILE SwiftTests/quiet_otterTests/quiet_otterTests.swift exec=0 bytes=754 encoding=utf-8
 import Testing
 @testable import quiet_otter
 
@@ -926,31 +795,71 @@ import Testing
     #expect(greeting().contains("quiet-otter"))
 }
 
+@Test func defaultCommandGreets() {
+    #expect(run([]).output == greeting())
+    #expect(run(["greet"]).status == 0)
+}
+
+@Test func greetsByName() {
+    let result = run(["greet", "Ada"])
+    #expect(result.output == "Hello, Ada!")
+    #expect(result.status == 0)
+}
+
+@Test func versionAndHelpSucceed() {
+    #expect(run(["--version"]).output.hasPrefix("quiet-otter "))
+    #expect(run(["--help"]).output == usage)
+    #expect(run(["-h"]).status == 0)
+}
+
+@Test func unknownCommandIsAUsageError() {
+    let result = run(["frobnicate"])
+    #expect(result.status == 2)
+    #expect(result.output.contains("unknown command 'frobnicate'"))
+}
+
 ### END
-### FILE compose.yaml exec=0 bytes=590 encoding=utf-8
+### FILE compose.yaml exec=0 bytes=1407 encoding=utf-8
 # Local development only. Credentials here are not secrets.
+#
+# `name` pins the Compose project so container, network and volume names do not depend on
+# the folder this repo is checked out in (the same repo may live under different paths).
+# Add another container as one more entry under `services`; services on the default
+# network reach each other by service name (for example `db:5432`).
+name: quiet-otter
+
 services:
   app:
     build: .
+    init: true
+    environment:
+      APP_DATA: /data
+      DATABASE_URL: postgresql://app:app@db:5432/app
     volumes:
+      # Named volume, initialised from the image's /data (owned by the app's user).
       - appdata:/data
     depends_on:
       db:
         condition: service_healthy
   db:
     image: postgres:17
+    restart: unless-stopped
     environment:
       POSTGRES_USER: app
       POSTGRES_PASSWORD: app
       POSTGRES_DB: app
     ports:
-      - "127.0.0.1:5432:5432"
+      # Loopback only, on a free host port so several projects can run side by side.
+      # Find it with: docker compose port db 5432
+      - "127.0.0.1::5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+      # Runs only when pgdata is empty (first start); `docker compose down -v` resets it.
       - ./db/migrations:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U app"]
+      test: ["CMD-SHELL", "pg_isready -U app -d app"]
       interval: 2s
+      timeout: 3s
       retries: 15
 
 volumes:
@@ -1022,6 +931,20 @@ func TestGreets(t *testing.T) {
 		t.Fatalf("unexpected greeting %q", greeting())
 	}
 }
+
+### END
+### FILE mise.toml exec=0 bytes=460 encoding=utf-8
+# Task-scoped tools only; no shell activation or global configuration changes.
+[tools]
+uv = "0.13.7"
+
+[tasks."bump:patch"]
+description = "Create a local patch tag from a clean commit; never push or publish"
+run = "uv run --no-project --python 3.14 python .makeghrepo/bump_version.py"
+
+[tasks."bump:patch:preview"]
+description = "Preview the next patch tag without changes"
+run = "uv run --no-project --python 3.14 python .makeghrepo/bump_version.py --dry-run"
 
 ### END
 ### FILE openapi.yaml exec=0 bytes=773 encoding=utf-8
@@ -1096,7 +1019,7 @@ description = "a test project"
 readme = "README.md"
 license = "MIT"
 authors = [{ name = "Test User" }]
-requires-python = ">=3.14"
+requires-python = ">=3.13"
 dependencies = []
 
 [project.scripts]
@@ -1133,21 +1056,20 @@ testpaths = ["tests"]
 addopts = ["-ra", "--strict-markers"]
 
 ### END
-### FILE scripts/hello.sh exec=1 bytes=70 encoding=utf-8
-#!/usr/bin/env bash
-set -euo pipefail
+### FILE scripts/hello.sh exec=1 bytes=59 encoding=utf-8
+#!/bin/sh
+set -eu
 
-echo "Hello from quiet-otter!"
+printf '%s\n' 'Hello from quiet-otter!'
 
 ### END
 ### FILE sql/example.sql exec=0 bytes=16 encoding=utf-8
 select 1 as ok;
 
 ### END
-### FILE sqlite/schema.sql exec=0 bytes=644 encoding=utf-8
--- Schema for the app's SQLite database. Applied to a fresh database on first
--- start; keep it idempotent. The file lives at ${APP_DATA:-.}/app.db, so with
--- Docker it sits on the appdata volume.
+### FILE sqlite/schema.sql exec=0 bytes=597 encoding=utf-8
+-- Initial SQLite schema. Open the database at your chosen path and run this
+-- script from your application or migration tooling. Keep it idempotent.
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
 

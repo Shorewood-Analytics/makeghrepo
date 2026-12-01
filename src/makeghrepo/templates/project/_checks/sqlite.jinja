@@ -1,1 +1,2 @@
-sqlite3 -bail :memory: ".read sqlite/schema.sql"   # the app opens ${APP_DATA:-.}/app.db
+# Your application must open a database and apply the schema. This check uses memory only.
+sqlite3 -bail :memory: ".read sqlite/schema.sql"

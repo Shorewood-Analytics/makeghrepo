@@ -1,6 +1,5 @@
--- Schema for the app's SQLite database. Applied to a fresh database on first
--- start; keep it idempotent. The file lives at ${APP_DATA:-.}/app.db, so with
--- Docker it sits on the appdata volume.
+-- Initial SQLite schema. Open the database at your chosen path and run this
+-- script from your application or migration tooling. Keep it idempotent.
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
 

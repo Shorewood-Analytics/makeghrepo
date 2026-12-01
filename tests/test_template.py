@@ -1,5 +1,8 @@
+import json
 import os
 import stat
+import subprocess
+import sys
 import time
 import tomllib
 from pathlib import Path
@@ -34,6 +37,7 @@ def files_of(root: Path) -> set[str]:
 
 
 BASE = {
+    ".copier-answers.yml", "mise.toml", ".makeghrepo/bump_version.py",
     ".gitignore", ".editorconfig", "README.md", "AGENTS.md", "CLAUDE.md", "SECURITY.md",
     ".github/dependabot.yml", ".github/pull_request_template.md", ".github/workflows/ci.yml",
     ".github/workflows/release.yml", ".github/workflows/codeql.yml",
@@ -77,7 +81,7 @@ def test_owner_push_docs_keep_agents_on_prs(tmp_path, private):
     readme = (dest / "README.md").read_text()
     assert "never push directly to `main` or use the owner's bypass" in agents
     assert "even when authenticated as the owner" in agents
-    assert (dest / ".github/workflows/ci.yml").is_file()
+    assert (dest / ".github/workflows/ci.yml").is_file() is not private
     if private:
         assert "GitHub Actions is disabled" in agents
         assert "no ruleset is installed" in readme
@@ -85,8 +89,14 @@ def test_owner_push_docs_keep_agents_on_prs(tmp_path, private):
         assert "`ci` check must pass for agent-authored work" in agents
         assert "owner (`someone`)" in readme
         assert "without a PR or passing CI" in readme
-        assert "Force-push and deletion remain blocked for everyone" in readme
-        assert "merge, squash or rebase" in readme
+        assert "Force-push and deletion remain blocked for everyone." in readme
+        assert "merged by merge, squash, rebase" in readme
+
+
+def test_readme_states_the_merge_methods_actually_enabled(tmp_path):
+    readme = (render(tmp_path, [], merge_methods=["squash"]) / "README.md").read_text()
+    assert "merged by squash" in readme
+    assert "Force-push, deletion, and merge commits remain blocked for everyone." in readme
 
 
 @pytest.mark.parametrize(
@@ -117,6 +127,27 @@ def test_python_lib_flavor_has_no_console_script(tmp_path):
     assert "hello()" in (dest / "tests/test_smoke.py").read_text()
 
 
+@pytest.mark.parametrize("package", ["quiet_otter", "class"])
+def test_python_library_docker_command_runs_without_a_console_script(tmp_path, package):
+    dest = render(tmp_path, ["python", "docker"], py_lib=True, package_name=package)
+    command = next(
+        line[4:]
+        for line in (dest / "Dockerfile").read_text().splitlines()
+        if line.startswith("CMD ")
+    )
+    executable, *args = json.loads(command)
+    assert executable == "/app/.venv/bin/python"
+    run = subprocess.run(
+        [sys.executable, *args],
+        env={**os.environ, "PYTHONPATH": str(dest / "src")},
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=10,
+    )
+    assert run.stdout.strip() == "Hello from quiet-otter!"
+
+
 @pytest.mark.parametrize("langs", COMBOS, ids=lambda c: "+".join(c) or "none")
 def test_rendered_output_is_clean(tmp_path, langs):
     dest = render(tmp_path, langs)
@@ -145,10 +176,23 @@ def test_dependabot_follows_languages(tmp_path):
     assert ecosystems == {"github-actions"} | declared
 
 
-def test_private_repo_has_no_codeql(tmp_path):
-    assert not (
-        render(tmp_path, ["python"], private=True) / ".github/workflows/codeql.yml"
-    ).exists()
+def test_private_repo_has_no_github_actions_files_at_all(tmp_path):
+    """Actions is disabled on private repos, so nothing may ship that implies it runs."""
+    dest = render(tmp_path, ["python", "rust", "docker"], private=True)
+    workflow_files = [
+        p
+        for p in (dest / ".github/workflows").rglob("*")
+        if p.is_file() and ".claude" not in p.parts  # a tool-local scratch marker is not ours
+    ]
+    assert not workflow_files
+    assert not (dest / ".github/dependabot.yml").exists()  # Dependabot runs on Actions minutes
+    assert not [
+        p for p in files_of(dest) if ("workflows" in p and ".claude" not in p) or "dependabot" in p
+    ]
+    assert (dest / ".github/pull_request_template.md").is_file()  # not Actions
+    local_checks = (dest / "AGENTS.md").read_text()
+    assert "GitHub Actions is disabled" in local_checks
+    assert "cargo" in local_checks  # the local checks are the only gate left
 
 
 def test_codeql_languages(tmp_path):
@@ -381,6 +425,44 @@ def test_swift_manifest_has_no_trailing_commas(tmp_path):
         assert ",\n        )" not in text and ",\n    ]" not in text
 
 
+def test_python_support_floor_is_313_and_default_interpreter_is_315(tmp_path):
+    dest = render(tmp_path, ["python", "docker"])
+    py = tomllib.loads((dest / "pyproject.toml").read_text())
+    assert py["project"]["requires-python"] == ">=3.13"
+    assert (dest / ".python-version").read_text().strip() == "3.15"
+    assert "FROM python:3.15-" in (dest / "Dockerfile").read_text()
+    ci = yaml.safe_load((dest / ".github/workflows/ci.yml").read_text())
+    assert ci["jobs"]["python"]["strategy"]["matrix"]["python-version"] == ["3.13", "3.14", "3.15"]
+
+
+def test_every_dockerfile_branch_owns_data_before_declaring_the_volume(tmp_path):
+    """A fresh named volume copies /data's owner from the image: it must exist and be owned
+    by the runtime user before VOLUME, or the non-root app cannot write to it."""
+    for lang in (None, "python", "rust", "go", "js", "ts", "ruby", "c"):
+        langs = ["docker"] + ([lang] if lang else [])
+        text = (render(tmp_path / "+".join(langs), langs) / "Dockerfile").read_text()
+        volume = text.index('VOLUME ["/data"]')
+        owned = [text.rfind(marker, 0, volume) for marker in ("chown ", "--chown=")]
+        assert max(owned) != -1, f"{langs}: /data is never given to the runtime user"
+
+
+def test_compose_is_one_named_project_with_a_healthy_database(tmp_path):
+    compose = yaml.safe_load(
+        (render(tmp_path, ["docker", "postgres"]) / "compose.yaml").read_text()
+    )
+    assert compose["name"] == "quiet-otter"
+    assert compose["services"]["app"]["depends_on"]["db"]["condition"] == "service_healthy"
+    assert "healthcheck" in compose["services"]["db"]
+    assert set(compose["volumes"]) == {"appdata", "pgdata"}
+    assert compose["services"]["db"]["ports"] == ["127.0.0.1::5432"]  # loopback, free host port
+
+
+def test_swift_scaffold_ships_a_tested_command_line(tmp_path):
+    text = (render(tmp_path, ["swift"]) / "Package.swift").read_text()
+    assert ".executableTarget" in text and ".executable(" in text
+    assert ".macOS(.v13)" in text  # the tests use String.contains, unavailable on SwiftPM's default
+
+
 CREDENTIAL_VARS = {"GH_TOKEN", "GITHUB_TOKEN", "SSH_AUTH_SOCK", "DBUS_SESSION_BUS_ADDRESS"}
 
 
@@ -413,14 +495,10 @@ def test_objc_blocks_the_shared_cmake_checks_off_macos(tmp_path, monkeypatch, sy
     assert any("objc needs Darwin" in line for line in lines) is not runs
 
 
-@pytest.mark.parametrize(("daemon_up", "runs"), [(False, False), (True, True)])
-def test_docker_checks_need_a_reachable_daemon(tmp_path, monkeypatch, daemon_up, runs):
-    calls = _fake_run(monkeypatch, lambda cmd: 0 if daemon_up or cmd != ("docker", "info") else 1)
-    lines = []
-    scaffold.smoke_test(tmp_path, ["docker"], lines.append)
-    assert ("docker", "info") in calls
-    assert (("hadolint", "Dockerfile") in calls) is runs
-    assert any("`docker info` failed" in line for line in lines) is not runs
+def test_docker_smoke_lints_without_a_daemon(tmp_path, monkeypatch):
+    calls = _fake_run(monkeypatch, lambda cmd: int(cmd == ("docker", "info")))
+    scaffold.smoke_test(tmp_path, ["docker"], lambda _: None)
+    assert calls == [("hadolint", "Dockerfile")]
 
 
 def test_npm_installs_skip_lifecycle_scripts():

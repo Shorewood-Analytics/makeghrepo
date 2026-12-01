@@ -42,7 +42,7 @@ def fixture_wheel(source):
         "makeghrepo_seed/__init__.py": (source, 0o644),
         info + "METADATA": (
             b"Metadata-Version: 2.3\nName: makeghrepo-seed\n"
-            b"Version: 0.0.0\nRequires-Python: >=3.14\n",
+            b"Version: 0.0.0\nRequires-Python: >=3.13\n",
             0o644,
         ),
         info + "WHEEL": (b"Wheel-Version: 1.0\nTag: py3-none-any\nRoot-Is-Purelib: true\n", 0o644),
@@ -420,7 +420,9 @@ class CloudAssetsTests(unittest.TestCase):
                 contract.validate_bundle(self.plan, zip_bytes(payload), 12, 2)
         payload = dict(self.payload)
         content, mode = payload["source/uv.lock"]
-        payload["source/uv.lock"] = (content.replace(b'"9.1.1"', b'"9.1.2"'), mode)
+        changed = content.replace(b"https://pypi.org/simple", b"https://example.invalid/simple", 1)
+        self.assertNotEqual(content, changed)
+        payload["source/uv.lock"] = (changed, mode)
         result = contract.decode(payload.pop("result.json")[0])
         result["files"] = contract.inventory(payload)
         payload["result.json"] = (contract.canonical(result), 0o644)

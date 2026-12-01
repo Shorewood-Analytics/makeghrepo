@@ -4,3 +4,26 @@ import Testing
 @Test func greets() {
     #expect(greeting().contains("[[ project_name ]]"))
 }
+
+@Test func defaultCommandGreets() {
+    #expect(run([]).output == greeting())
+    #expect(run(["greet"]).status == 0)
+}
+
+@Test func greetsByName() {
+    let result = run(["greet", "Ada"])
+    #expect(result.output == "Hello, Ada!")
+    #expect(result.status == 0)
+}
+
+@Test func versionAndHelpSucceed() {
+    #expect(run(["--version"]).output.hasPrefix("[[ project_name ]] "))
+    #expect(run(["--help"]).output == usage)
+    #expect(run(["-h"]).status == 0)
+}
+
+@Test func unknownCommandIsAUsageError() {
+    let result = run(["frobnicate"])
+    #expect(result.status == 2)
+    #expect(result.output.contains("unknown command 'frobnicate'"))
+}

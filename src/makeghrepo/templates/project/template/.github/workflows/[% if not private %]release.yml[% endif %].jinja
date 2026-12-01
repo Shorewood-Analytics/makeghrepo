@@ -1,6 +1,11 @@
+[% set attach = release_assets and (py or rs or go or npm or (cmake and not objc and not objcpp)) %]
 name: Release
 
 # Publish: push a tag, e.g. `git tag v0.1.1 && git push --tags`.
+[% if not release_assets %]
+# No files are attached to the release (the default): it is tag + notes only.
+# Regenerate with `--release-assets` to build and attach wheels, binaries or tarballs.
+[% endif %]
 [% if py and not private %]
 # Every merge to main is also released automatically by auto-release.yml.
 [% endif %]
@@ -23,21 +28,21 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 [% if py %]
-      - name: Install uv
-        run: |
-          pipx install uv
-          pipx environment --value PIPX_BIN_DIR >> "$GITHUB_PATH"
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
       - name: Tag matches computed project version
         run: test "$(uvx uv-dynamic-versioning)" = "${GITHUB_REF_NAME#v}"
       - run: uv sync --locked
       - run: uv run pytest
       - run: uv audit --locked --preview-features audit-command
+[% if release_assets %]
       - run: uv build
+[% endif %]
 [% endif %]
 [% if rs %]
       - name: Tag matches Cargo.toml version
         run: test "v$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["packages"][0]["version"])')" = "$GITHUB_REF_NAME"
       - run: cargo test
+[% if release_assets %]
       - name: Build release binary
         run: |
           cargo build --release
@@ -45,18 +50,22 @@ jobs:
           cp "target/release/[[ project_name ]]" "dist/[[ project_name ]]-$(uname -m)-linux"
           (cd dist && sha256sum -- * > SHA256SUMS)
 [% endif %]
+[% endif %]
 [% if cmake and not objc and not objcpp %]
-      - name: Build release binaries (Release, linux x86_64)
+      - name: Build and test (Release, linux x86_64)
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build
           ctest --test-dir build --output-on-failure
+[% if release_assets %]
           mkdir -p dist
           for bin in build/[[ package_name ]]_*; do cp "$bin" "dist/$(basename "$bin")-linux-x86_64"; done
           (cd dist && sha256sum -- * > SHA256SUMS)
 [% endif %]
+[% endif %]
 [% if go %]
       - run: go test ./...
+[% if release_assets %]
       - name: Build release binaries (linux amd64 + arm64, static)
         run: |
           mkdir -p dist
@@ -65,13 +74,12 @@ jobs:
           done
           (cd dist && sha256sum -- * > SHA256SUMS)
 [% endif %]
+[% endif %]
 [% if rb %]
-      - name: Ruby 3.4 from the runner tool cache
-        run: |
-          bin="$(printf '%s\n' "$RUNNER_TOOL_CACHE"/Ruby/3.4.*/*/bin | sort -V | tail -1)"
-          test -x "$bin/bundle" || { echo "::error::no Ruby 3.4 with bundler under $RUNNER_TOOL_CACHE/Ruby"; exit 1; }
-          echo "$bin" >> "$GITHUB_PATH"
-      - run: bundle install
+      - uses: ruby/setup-ruby@14594264cd68ce8a2345dd349bc3d138a4ef85c8 # v1.327.0
+        with:
+          ruby-version: "3.4"
+          bundler-cache: true
       - run: bundle exec rake test
 [% endif %]
 [% if npm %]
@@ -79,13 +87,15 @@ jobs:
         with:
           node-version: 24
       - run: npm ci --ignore-scripts
+[% if release_assets %]
       - name: Pack the release tarball
         run: |
           mkdir -p dist
           npm pack --ignore-scripts --pack-destination dist
           (cd dist && sha256sum -- * > SHA256SUMS)
 [% endif %]
-[% if py or rs or go or npm or (cmake and not objc and not objcpp) %]
+[% endif %]
+[% if attach %]
       - name: Upload release assets
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -101,7 +111,7 @@ jobs:
     permissions:
       contents: write
     steps:
-[% if py or rs or go or npm or (cmake and not objc and not objcpp) %]
+[% if attach %]
       - name: Download release assets
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
@@ -112,4 +122,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes[[ ' dist/*' if py or rs or go or npm or (cmake and not objc and not objcpp) else '' ]]
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes[[ ' dist/*' if attach else '' ]]

@@ -3,8 +3,15 @@ import PackageDescription
 
 let package = Package(
     name: "[[ package_name ]]",
+    // String.contains(_:) (used by the tests) needs macOS 13; SwiftPM's default is 12.
+    platforms: [.macOS(.v13)],
+    products: [
+        .library(name: "[[ package_name ]]", targets: ["[[ package_name ]]"]),
+        .executable(name: "[[ project_name ]]", targets: ["[[ package_name ]]CLI"])
+    ],
     targets: [
         .target(name: "[[ package_name ]]"),
+        .executableTarget(name: "[[ package_name ]]CLI", dependencies: ["[[ package_name ]]"]),
         .testTarget(
             name: "[[ package_name ]]Tests",
             dependencies: ["[[ package_name ]]"]

@@ -10,6 +10,19 @@ Its first increment adds transactional offline generation and a genuine
 [numbered platform roadmap](docs/roadmap.md) for the ten-minute working-project
 target, current evidence and remaining scope.
 
+## Python template library
+
+Use the installed `makeghrepo` package to render a project without GitHub access.
+The CLI's `--render` option calls the same library and uses the same module registry.
+
+```python
+from pathlib import Path
+from makeghrepo import plan, render
+
+starter = plan("sample", ["python", "sqlite"], lib=True, license="MIT")
+render(starter, Path("sample"))
+```
+
 ## Install
 
 ```sh
@@ -52,11 +65,25 @@ word is an error. Flags retain their explicit meanings, including
 (`My Repo` becomes `my-repo`); normalization never selects an action. Piped stdin
 is not a source of commands. Python dispatches the registry's declared actions
 through fixed `match`/`case` branches, then renders with Copier/Jinja.
+Python projects can use a keyword as the repository name. For example, a
+repository and distribution named `class` expose the import package `class_`.
 
 `--render DIR` previews the packaged template offline, without authentication,
 GitHub requests, local checks, or creating a git repository or resume marker.
 It preserves Copier in the Python installation; Copier may inspect local Git
 metadata when Git is available. The destination must be absent or empty.
+The installed CLI passes the packaged project template and registry values to
+Copier. Jinja renders conditional paths, shared includes and filtered values
+using `[[ … ]]` and `[% … %]`, leaving GitHub Actions expressions intact.
+Copier runs with `unsafe=False`. The template declares no tasks, migrations or
+custom Jinja extensions. Generated projects have no Copier answers file or
+template-revision record for `copier update`.
+
+To update an existing project, render the old and new generator versions into
+separate empty directories with identical inputs. Review their diff, then apply
+the desired changes on a branch of the project and run its checks. Preserve
+project-specific edits when resolving conflicts. Revert the update commit to roll back.
+
 Previews use fixed defaults: `quiet-otter` when no name is
 given, owner `someone`, author `Test User`, description `a test project`, and
 year `2026`. For repeatable previews, `--owner`, `--author`, `--description`, and
@@ -75,7 +102,96 @@ makeghrepo only resumes folders it created itself. It records that, along with t
 
 New projects have **no license by default**, whether public or private: no `LICENSE` file or license metadata is added. Choose `--license MIT` to add an MIT license and matching package/API metadata, or `--license none` to state the default explicitly. This leaves private and commercial projects' licensing for their owners to decide. Resuming never rewrites license files, including any terms you added yourself; a conflicting `--license` is refused. Older resume markers without a license field retain the legacy MIT choice. makeghrepo itself remains MIT-licensed.
 
+For newly created **public** repositories, Python and Rust both accept these independent options:
+
+| Options | Required pull request/reviews | Required GitHub Actions `ci` |
+| --- | --- | --- |
+| Neither | Yes (existing owner exception) | Yes (existing owner exception) |
+| `--no-ci` | Yes, resolved review threads | No |
+| `--no-pr` | No | Yes, passing and up to date |
+| `--no-ci --no-pr` | No | No |
+
+These exact ASCII long options change enforcement, not workflow generation.
+`--no-ci` keeps Actions, CodeQL/security scanning, release CI gates, and local
+bootstrap checks. `--no-pr` removes the PR rule and its review requirements but
+keeps the CI requirement unless `--no-ci` is also passed. Generated README and
+agent instructions describe the selected policy; history protections still apply.
+With both options, no empty review ruleset is created. Any remaining gate retains
+the verified personal owner's existing exception. Security settings and licensing
+are unchanged. `--private` rejects either option; its existing Actions-disable
+policy remains in effect. Both options work with offline `--render DIR`.
+
+The original choice is recorded in `.git/makeghrepo.json`. Resume without flags
+keeps that choice; legacy markers keep both requirements. A conflicting opt-out or
+invalid marker is rejected before mutation. These options are creation choices,
+not live-policy migration commands: existing stricter rules are preserved, and
+an opt-out that would remove a live requirement is refused before configuration
+or publishing. Customized scopes, bypasses and conflicting policies still fail
+closed. See [the command manual](docs/makeghrepo.1).
+
 Projects go in `~/code/GitHub/<name>`. Set `MAKEGHREPO_DIR` to use another folder.
+
+### Release assets and private repos
+
+Releases attach **no files by default**: `release.yml` and `auto-release.yml` run
+the tests, audit and version checks, then create a release from a tag with
+generated notes. They no longer build wheels, binaries or tarballs, or upload and
+download workflow artifacts, which can exhaust storage and stall Actions.
+`--release-assets` opts a new repo back in to the build-and-attach pipeline
+(wheel and sdist, Rust/Go/CMake binaries, npm tarball, each with `SHA256SUMS`).
+It is decided at creation: a resume never re-renders workflows, so it refuses a
+changed `--release-assets`.
+
+Private repos get **no GitHub Actions files at all**: no `ci.yml`, `release.yml`,
+`auto-release.yml`, `codeql.yml` or `dependabot.yml`, in addition to Actions being
+disabled on the repository. Their only gate is the local checks run before the
+first commit. `--release-assets` has no effect on them.
+
+### Default owner and merge methods
+
+No account or organization is built into makeghrepo. Choose your default once:
+
+```sh
+makeghrepo --configure                         # pick your account or an organization you belong to
+makeghrepo --configure --owner my-org          # non-interactive (also needed without a terminal)
+makeghrepo --configure --owner my-org --merge-methods squash,rebase
+```
+
+The choice is saved in `~/.config/makeghrepo/config.toml` (override the path with
+`MAKEGHREPO_CONFIG`). It holds only a login and a list of merge methods, never a
+secret, and an invalid file is an error rather than a silent fallback. The owner is
+resolved as `--owner`, then `MAKEGHREPO_OWNER`, then this file, then your account.
+On the first run in an interactive terminal with nothing configured, makeghrepo
+asks once; without a terminal it keeps using your account and never prompts.
+
+Where projects live and their default visibility are saved the same way, so no owner
+or path is built into the tool:
+
+```sh
+makeghrepo --configure --owner my-org --visibility public --layout owner
+makeghrepo --configure --owner my-org --base-dir ~/work/GitHub   # default: ~/code/GitHub
+makeghrepo quiet-otter --private    # or --public: overrides the saved visibility once
+```
+
+`--layout` is `flat` (`BASE/NAME`, the default), `owner` (`BASE/OWNER/NAME`) or
+`owner-visibility` (`BASE/OWNER/public|private/NAME`). The base directory is
+`MAKEGHREPO_DIR`, then the saved `base_dir`, then `~/code/GitHub`. Choosing a layout
+never moves anything: a project this tool created in the flat location is still found
+and resumed in place (only if its resume marker names the same owner and name), and a
+project present in two places is refused rather than guessed at. Visibility defaults to
+public; a resume keeps the repository's recorded visibility and refuses a conflicting
+`--private` or `--public`.
+
+New repositories enable **all three merge methods** (squash, merge commit, rebase).
+`--merge-methods squash,rebase` (or `all`) narrows them for one repo, and the saved
+default applies to every new one. The methods are applied only when the repository is
+created: a rerun or resume never sends merge settings, so it cannot re-widen a repo
+someone has since narrowed, and repos that already exist keep their current policy.
+The choice is recorded in the resume marker, which is used only to build the ruleset
+if an interrupted first run never created it, and a resume refuses a conflicting
+`--merge-methods`. Merge commits and linear history are mutually exclusive:
+enabling merge commits (the default) leaves out the required-linear-history rule,
+and a narrowed set without them keeps it. Force-push and deletion stay blocked either way.
 
 `--owner LOGIN` (or `MAKEGHREPO_OWNER`) creates the repository in an organization
 instead of your account. makeghrepo checks the login with the authenticated `gh`
@@ -94,7 +210,9 @@ Local checks run third-party code: npm packages, pinned `npx`/`uvx` tools, and t
 Local checks also remove `UV_GITHUB_TOKEN` and disable uv dotenv loading. They ignore inherited `UV_ENV_FILE`, `UV_PROJECT`, `UV_NO_PROJECT`, `UV_WORKING_DIR`, and `UV_PROJECT_ENVIRONMENT`, and `UV_ISOLATED`. The latter must not make `uv run --no-sync` bypass the synced project environment. In particular, `UV_NO_PROJECT` must not make later `uv run` checks ignore the project and use an unrelated active `VIRTUAL_ENV`. Normal uv workspace and configuration discovery still apply. The parent environment used by `gh` is unchanged. This policy also covers required lockfile commands when other local checks are skipped; it does not sandbox dependency resolution, installation, or builds.
 
 - ObjC/ObjC++ need macOS.
-- Docker needs a daemon that answers `docker info`.
+- The Docker scaffolder checks the Dockerfile with the local `hadolint` executable.
+  Building images and starting services with `docker compose up --build app` require Docker Engine.
+  With `python --lib docker`, the image runs the generated library's `hello()` via Python.
 - `cargo fmt`/`clippy` need their rustup components.
 
 Before the first commit, makeghrepo refuses to commit anything CI would reject: `.env` files, private keys, databases, OS junk. Rust and Ruby need a project name that starts with a letter.
@@ -107,11 +225,11 @@ On a constrained host (no cooling, a minimal CI runner) set `MAKEGHREPO_SKIP_LOC
 2. Runs each language's lint, test and build locally, skipping any tool that isn't installed (CI still runs it). A failed check stops this invocation before its GitHub creation/push steps. The recovery message identifies the target and earlier lookup result; it does not establish whether an earlier attempt published anything. See [effect accounting and recovery](docs/recovery.md).
 3. Runs `git init -b main`, `git add --all`, `git commit -m setup`.
 4. Creates the GitHub repo empty, then configures it:
-   - new repos allow every merge method (merge commit, squash, rebase), auto-merge and branch updates on, delete branches after merge, wiki off. Re-running on an existing repo never widens its merge methods or drops its saved linear-history/squash-only rules (roadmap #9)
+   - every merge method enabled by default: merge commit, squash and rebase (choose a subset with `--merge-methods` or in your saved defaults; each method is set explicitly), auto-merge and branch updates on, delete branches after merge, wiki off. Re-running on an existing repo never widens its merge methods or drops its saved linear-history/squash-only rules (roadmap #9)
    - Dependabot alerts and security fixes
    - public repos: secret scanning, push protection, private vulnerability reporting
    - **pushes `main`**, after public push protection is on or private Actions are disabled
-   - public personal repos: `protect-main` blocks force-push and deletion for everyone. A separate `require-pr-and-ci` ruleset requires a PR merged by any method (0 approvals) and up-to-date passing `ci` from GitHub Actions, with a bypass for the exact repository owner. The owner's own pushes need neither a PR nor passing CI; agents still use PRs and CI. See [owner pushes and migration](docs/owner-pushes.md) for the credential boundary and existing-repo setup.
+   - public personal repos: `protect-main` blocks force-push and deletion for everyone (and merge commits too if you enable only squash/rebase, via required linear history). A separate `require-pr-and-ci` ruleset requires a PR merged by an enabled method (0 approvals) and up-to-date passing `ci` from GitHub Actions, with a bypass for the exact repository owner. The owner's own pushes need neither a PR nor passing CI; agents still use PRs and CI. See [owner pushes and migration](docs/owner-pushes.md) for the credential boundary and existing-repo setup.
    - public organization repos (`--owner`): the same two rulesets, but `require-pr-and-ci` has no bypass actor at all, so owners, members and agents all merge through a PR with passing `ci`. An organization can give agents their own credentials (a GitHub App or member account), which is the boundary the personal bypass cannot enforce.
    - labels `epic` and `task`, and a Project board linked to the repo
    - notifications set to **Ignore**, and no CODEOWNERS file, so nothing pings you
@@ -123,7 +241,7 @@ On a constrained host (no cooling, a minimal CI runner) set `MAKEGHREPO_SKIP_LOC
 - `.gitignore` covering every supported language, plus `.DS_Store`, databases and data files, secrets, and editor/cache files. A `repo` CI job fails if any of those get committed anyway.
 - `README.md` and `AGENTS.md` (plus `CLAUDE.md`), each listing that project's check commands; `SECURITY.md`, `.editorconfig`. `LICENSE` is included only with `--license MIT`.
 - Issue templates for bug, task and epic (epics use native sub-issues), and a PR template.
-- `ci.yml`: one job per language, plus a final `ci` job that passes only if all of them passed. That `ci` job is the one required check.
+- `ci.yml`: one job per language, plus a final `ci` job that passes only if all of them passed. That `ci` job is required by default; `--no-ci` makes it optional for merge/push enforcement.
 - `codeql.yml` (public repos): actions, plus python, js, rust, go, ruby, c-cpp and swift as chosen.
 - `dependabot.yml`: GitHub Actions, plus uv, cargo, gomod, bundler, swift, npm, docker and docker-compose as chosen; weekly and grouped, with a 7-day cooldown.
 - `release.yml`: push a `v*` tag and it publishes a GitHub Release. For Python the version *is* the tag (hatchling + uv-dynamic-versioning, nothing to bump by hand): it checks the tag against the computed version, tests, runs `uv audit` and `uv build`, and attaches `dist/*`. For Rust it checks the tag against `Cargo.toml`, tests, builds a release binary and attaches it with a `SHA256SUMS` file. For Go it tests and attaches static linux amd64 and arm64 binaries with `SHA256SUMS`. For C/C++ (without ObjC) it builds Release, runs ctest and attaches the linux x86_64 binaries with `SHA256SUMS`. For js/ts/css it attaches the `npm pack` tarball.
@@ -140,15 +258,15 @@ Main-push CI runs independently for each run; only superseded PR runs are cancel
 | rust | `Cargo.toml`, `src/main.rs` | `cargo fmt --check`, `clippy -D warnings` (pedantic), `cargo test` |
 | swift | `Package.swift`, `Sources/`, `Tests/` | `swift build`, `swift test` (CI runs them in the pinned `swift:6.4.0-noble` image, so the Ubuntu 26.04 runner change can't break them) |
 | js | `package.json`, `eslint.config.js`, `src/`, `test/` | eslint, `node --test`, `npm audit` (CI) |
-| ts | `tsconfig.json`, `src/index.ts`, `test/index.test.ts` (shares `package.json` with js/css) | `tsc --noEmit`, `node --test` on `.ts` (Node 24 strips types natively); Node Docker runtime; release attaches the `npm pack` tarball |
+| ts | `tsconfig.json`, `src/index.ts`, `test/index.test.ts` (shares `package.json` with js/css) | TypeScript uses `tsc --noEmit` for static checks. With `js`, ESLint checks JavaScript files. `node --test` runs TypeScript tests (Node 24 strips types natively). Node Docker runtime and `npm pack` release tarball. |
 | css | `styles/`, `.stylelintrc.json` | stylelint |
 | ruby | `Gemfile` (+ multi-platform `Gemfile.lock`), `Rakefile`, `.rubocop.yml`, `lib/<pkg>.rb`, `test/<pkg>_test.rb`; gems install to `vendor/bundle` | rubocop, minitest via `rake test`; Ruby 3.4 slim Docker runtime |
 | c, cpp, objc, objcpp | one `CMakeLists.txt`, `src/main.{c,cpp,m,mm}` | CMake build with `-Wall -Wextra -Werror`, ctest (macOS runner if ObjC); c/cpp: Debian slim Docker runtime with a Release build, release attaches linux x86_64 binaries with `SHA256SUMS` |
 | go | `go.mod`, `main.go`, `main_test.go` | `go vet`, `go test` (CI adds `gofmt -l` and `-race`); distroless static Docker runtime; release builds linux amd64 + arm64 binaries |
-| api | `openapi.yaml` | Spectral |
+| api | `openapi.yaml` describes the endpoints. Implement the API server separately. | Spectral |
 | postgres | `compose.yaml` (db service, `pgdata` volume), `db/migrations/` | CI applies the migrations to a real Postgres 17 |
 | sql | `sql/`, `.sqlfluff` | sqlfluff (Postgres dialect with `postgres`) |
-| sqlite | `sqlite/schema.sql` (idempotent, WAL, `schema_version`); the app opens `${APP_DATA:-.}/app.db`, on the `appdata` volume with Docker | schema applied to an in-memory database with `sqlite3 -bail` |
+| sqlite | `sqlite/schema.sql` defines the initial schema. Your application must open a database and apply the schema. | schema applied to an in-memory database with `sqlite3 -bail` |
 | docker | `Dockerfile` for your language (non-root, `/data` volume), `compose.yaml` (app service, `appdata` volume), `.dockerignore` | hadolint, `docker build` (CI) |
 | shell | `scripts/hello.sh` | shellcheck |
 
@@ -214,3 +332,19 @@ To add a language or component, add only files it owns:
 - Its project files under `templates/project/template/`, behind `[% if '<id>' in languages %]` names.
 
 Then regenerate the golden snapshots, and review the diff: every new token gets its own snapshot automatically.
+
+## Template state and local patch tags
+
+`makeghrepo` renders the packaged Copier/Jinja template, fails on undefined
+variables, and records portable `.copier-answers.yml` state. The repository-root
+`copier.yml` exposes the same template for reviewed Copier updates. Installed
+stable wheels pin their release tag; clean development wheels pin the commit
+encoded in their build metadata; source checkouts pin their source commit.
+Dirty/unidentified wheel metadata is refused instead of claiming a released base.
+Uncommitted template edits are previews, not a published update base. Use a
+released version or a published reviewed commit before sharing daughter answers.
+
+`mise run bump:patch:preview` shows the next patch tag without effects.
+`mise run bump:patch` creates an annotated **local-only** patch tag on a clean
+commit; it never commits, pushes, or publishes. Neither command changes the
+existing automatic minor-release policy. Follow normal PR/release procedures.

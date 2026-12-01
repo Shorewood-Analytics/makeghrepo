@@ -8,3 +8,24 @@
           persist-credentials: false
       - run: docker run --rm -i hadolint/hadolint < Dockerfile
       - run: docker build -t [[ project_name ]] .
+      - name: Compose file is valid
+        run: docker compose config --quiet
+      - name: /data is writable by the image's user
+        run: |
+          set -euo pipefail
+          # A fresh named volume copies /data's owner from the image. Initialise one the way
+          # Compose would, then check a throwaway container sees the same owner the app runs as
+          # (distroless images have no shell, so the app container itself is not used to test).
+          docker volume create smoke-data >/dev/null
+          docker run --rm -v smoke-data:/data [[ project_name ]] >/dev/null || true
+          want="$(docker image inspect [[ project_name ]] --format '{{.Config.User}}')"
+          got="$(docker run --rm -v smoke-data:/data busybox stat -c '%u:%g' /data)"
+          docker volume rm smoke-data >/dev/null
+          test "$got" = "$want" || { echo "::error::/data is owned by $got but the image runs as $want"; exit 1; }
+[% if pg %]
+      - name: Database starts healthy, then everything is torn down
+        run: |
+          set -euo pipefail
+          trap 'docker compose down --volumes --remove-orphans' EXIT
+          docker compose up --detach --wait db
+[% endif %]

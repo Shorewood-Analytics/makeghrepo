@@ -38,6 +38,8 @@ def test_validate_name_rejects(bad):
 def test_package_name():
     assert names.package_name("quiet-otter") == "quiet_otter"
     assert names.package_name("3d-thing") == "_3d_thing"
+    assert names.package_name("class") == "class_"
+    assert names.package_name("class", python=False) == "class"
 
 
 def test_unique_random_name_skips_taken():

@@ -4,7 +4,15 @@ import json
 
 import golden_snapshots as gs
 
-METADATA_VARIANTS = {"base-private", "python-private", "all-private", "all-mit", "all-private-mit"}
+METADATA_VARIANTS = {
+    "base-private",
+    "python-private",
+    "all-private",
+    "all-mit",
+    "all-private-mit",
+    "python-release-assets",
+    "all-release-assets",
+}
 
 
 def test_every_distinct_check_combo_is_checked():

@@ -1,4 +1,5 @@
 import os
+import shlex
 import subprocess
 import sys
 import tomllib
@@ -11,6 +12,28 @@ from typer.testing import CliRunner
 from makeghrepo import cli, github, gitops, scaffold
 
 runner = CliRunner()
+
+
+@pytest.mark.parametrize("lib", [False, True])
+def test_python_keyword_repository_generates_importable_daughter(tmp_path, lib):
+    dest = tmp_path / "output"
+    args = ["class", "python", "--render", str(dest)]
+    if lib:
+        args.append("--lib")
+    rendered = runner.invoke(cli.app, args)
+    assert rendered.exit_code == 0, rendered.output
+    result = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "tests"],
+        cwd=dest,
+        env={**os.environ, "PYTHONPATH": str(dest / "src"), "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"},
+        text=True,
+        capture_output=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    project = tomllib.loads((dest / "pyproject.toml").read_text())["project"]
+    assert project["name"] == "class"
+    assert project.get("scripts", {}) == ({} if lib else {"class": "class_:main"})
 
 
 @pytest.mark.parametrize("license_choice", [None, "none", "MIT"])
@@ -62,7 +85,8 @@ def test_version_exits_before_validating_workflow_arguments(monkeypatch):
 
 
 @pytest.mark.parametrize("combo", ["base", "python-lib", "all-private"])
-def test_offline_cli_matches_shared_golden_output(tmp_path, combo):
+def test_offline_cli_matches_shared_golden_output(tmp_path, combo, monkeypatch):
+    monkeypatch.setattr(scaffold, "template_revision", lambda: "v0.0.0")
     dest = tmp_path / "output"
     data = golden_snapshots.COMBOS[combo]
     args = [*data["languages"], "--render", str(dest)]
@@ -138,6 +162,51 @@ def test_demonstrated_library_command_ignores_stdin(tmp_path):
     assert "not another command" not in result.output
 
 
+def test_sqlite_library_docs_describe_generated_scaffolding(tmp_path):
+    dest = tmp_path / "output"
+    result = runner.invoke(cli.app, ["python", "--lib", "sqlite", "api", "--render", str(dest)])
+    assert result.exit_code == 0, result.output
+    for filename in ("README.md", "AGENTS.md"):
+        documentation = (dest / filename).read_text()
+        assert 'sqlite3 -bail :memory: ".read sqlite/schema.sql"' in documentation
+        assert "Your application must open a database and apply the schema." in documentation
+        assert "Implement the API server separately." in documentation
+        assert "the app opens" not in documentation
+    schema = (dest / "sqlite/schema.sql").read_text()
+    assert "Applied to a fresh database on first" not in schema
+    assert "The file lives at" not in schema
+
+
+@pytest.mark.parametrize("private", [False, True])
+def test_api_docs_match_local_registry_checks(tmp_path, private):
+    dest = tmp_path / "output"
+    args = ["sample", "api", "--render", str(dest)]
+    if private:
+        args.append("--private")
+    result = runner.invoke(cli.app, args)
+    assert result.exit_code == 0, result.output
+    expected = [list(command) for command in scaffold.CHECKS["api"]]
+    for filename in ("README.md", "AGENTS.md"):
+        text = (dest / filename).read_text()
+        commands = [shlex.split(line) for line in text.splitlines() if line.startswith("npx ")]
+        assert commands == expected
+    if private:
+        readme = (dest / "README.md").read_text()
+        assert "CI runs the same ones" not in readme
+        assert "GitHub Actions is disabled" in readme
+
+
+@pytest.mark.parametrize("languages", [["ts"], ["js", "ts", "css"]])
+def test_typescript_docs_identify_the_static_checker(tmp_path, languages):
+    dest = tmp_path / "output"
+    result = runner.invoke(cli.app, ["sample", *languages, "--render", str(dest)])
+    assert result.exit_code == 0, result.output
+    for filename in ("README.md", "AGENTS.md"):
+        text = (dest / filename).read_text()
+        assert "TypeScript uses tsc for static checks." in text
+        assert ("ESLint checks JavaScript files." in text) == ("js" in languages)
+
+
 @pytest.mark.parametrize("option", ["--author", "--description", "--year"])
 def test_fixed_render_metadata_requires_render(option):
     result = runner.invoke(cli.app, ["sample", option, "test"])
@@ -186,3 +255,50 @@ main()
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert not (tmp_path / "unused").exists()
+
+
+@pytest.mark.parametrize(
+    "no_ci,no_pr", [(False, False), (True, False), (False, True), (True, True)]
+)
+@pytest.mark.parametrize("languages", [[], ["python", "rust", "docker"]])
+@pytest.mark.parametrize("license_choice", ["none", "MIT"])
+def test_offline_creation_policy_keeps_workflows_and_license(
+    tmp_path, no_ci, no_pr, languages, license_choice
+):
+    dest = tmp_path / "output"
+    flags = [*(["--no-ci"] if no_ci else []), *(["--no-pr"] if no_pr else [])]
+    result = runner.invoke(
+        cli.app, ["sample", *languages, *flags, "--license", license_choice, "--render", str(dest)]
+    )
+    assert result.exit_code == 0, result.output
+    assert (dest / "LICENSE").exists() is (license_choice == "MIT")
+    assert (dest / ".github/workflows/ci.yml").exists()
+    assert (dest / ".github/workflows/codeql.yml").exists()
+    agents = (dest / "AGENTS.md").read_text()
+    assert ("Agents must work on a branch and open a PR" in agents) is not no_pr
+    assert ("The `ci` check must pass" in agents) is not no_ci
+    assert (dest / "CLAUDE.md").read_text() == "@AGENTS.md\n"
+    assert not (dest / ".git").exists()
+
+
+@pytest.mark.parametrize("option", ["--no-ci", "--no-pr"])
+def test_private_offline_opt_out_is_rejected_before_writing(tmp_path, option):
+    dest = tmp_path / "output"
+    result = runner.invoke(cli.app, ["sample", "--private", option, "--render", str(dest)])
+    assert result.exit_code == 1 and "only apply to public" in result.output
+    assert not dest.exists()
+
+
+def test_help_describes_independent_public_creation_options():
+    result = runner.invoke(cli.app, ["--help"])
+    text = Text.from_ansi(result.output).plain
+    assert "--no-ci" in text and "--no-pr" in text
+    assert "Public only" in text and "workflows" in text
+
+
+@pytest.mark.parametrize("option", ["--no-CI", "--no-PR", "--no"])
+def test_creation_options_require_the_exact_ascii_spelling(tmp_path, option):
+    dest = tmp_path / "output"
+    result = runner.invoke(cli.app, ["sample", option, "--render", str(dest)])
+    assert result.exit_code == 2
+    assert not dest.exists()

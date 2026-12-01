@@ -2,17 +2,28 @@
   python:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # `requires-python` is >=3.13. 3.15 (.python-version) runs every check; the older
+        # supported versions run the test suite so the claim is tested, not just declared.
+        python-version: ["3.13", "3.14", "3.15"]
+    env:
+      UV_PYTHON: ${{ matrix.python-version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install uv
-        run: |
-          pipx install uv
-          pipx environment --value PIPX_BIN_DIR >> "$GITHUB_PATH"
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          enable-cache: true
       - run: uv sync --locked
       - run: uv run ruff format --check
+        if: matrix.python-version == '3.15'
       - run: uv run ruff check --output-format=github
+        if: matrix.python-version == '3.15'
       - run: uv run pytest
       - run: uv audit --locked --preview-features audit-command
+        if: matrix.python-version == '3.15'
       - run: uv build
+        if: matrix.python-version == '3.15'

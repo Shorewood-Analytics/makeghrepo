@@ -7,9 +7,10 @@ to import or evaluate; flags are separately parsed by Typer's fixed option schem
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from types import MappingProxyType
 
-from makeghrepo import registry
+from makeghrepo import names, registry
 
 LANGS = registry.load()
 
@@ -28,19 +29,38 @@ def parse_words(words: list[str]) -> tuple[str | None, list[str]]:
     never retried as code or another command. Unknown later words are errors.
     Repeated aliases collapse to one action without changing the user's order.
     """
-    name = None
+    if words and RESERVED_WORDS.get(words[0].lower()) is None:
+        return words[0], parse_languages(words[1:])
+    return None, parse_languages(words)
+
+
+def parse_languages(words: list[str]) -> list[str]:
+    """Resolve words that must all be reserved language actions (ids or aliases).
+
+    The library API uses this for its explicit language list; parse_words uses it
+    for every word after an optional name. Unknown words are errors.
+    """
     languages: list[str] = []
-    for index, word in enumerate(words):
+    for word in words:
         match RESERVED_WORDS.get(word.lower()):
             case ("language", str(language)):
                 if language not in languages:
                     languages.append(language)
-            case None if index == 0:
-                name = word
             case None:
                 raise ValueError(
                     f"unknown language/tool word {word!r}; only the first word can name a repo"
                 )
             case _:
                 raise ValueError("unsupported action in the installed keyword registry")
-    return name, languages
+    return languages
+
+
+def project_name(raw: str, langs: Sequence[str]) -> str:
+    name = names.validate_name(names.normalize_name(raw))
+    strict = [lang for lang in langs if LANGS[lang].leading_letter]
+    if strict and not name[0].isalpha():
+        raise ValueError(
+            f"{name!r} can't be a {strict[0]} package name: it must start with a letter. "
+            "Pick another name"
+        )
+    return name

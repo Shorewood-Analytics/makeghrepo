@@ -13,6 +13,18 @@ def release_jobs(workflows):
     return yaml.safe_load(path.read_text())["jobs"]
 
 
+def _files(directory: Path) -> list[Path]:
+    """Files under a rendered directory, ignoring tool-local `.claude` scratch markers."""
+    return [p for p in directory.rglob("*") if p.is_file() and ".claude" not in p.parts]
+
+
+ASSETS: dict[Path, bool] = {}  # workflows directory -> does this combo attach release assets?
+
+
+def attaches_assets(workflows: Path) -> bool:
+    return ASSETS[workflows]
+
+
 @pytest.fixture(params=["makeghrepo", *sorted(gs.COMBOS)])
 def workflows(request, tmp_path):
     root = (
@@ -21,11 +33,18 @@ def workflows(request, tmp_path):
         else gs.render_combo(request.param, tmp_path / "quiet-otter")
     )
     directory = root / ".github/workflows"
+    if request.param != "makeghrepo" and gs.COMBOS[request.param].get("private", False):
+        # Actions is disabled on private repos, so no workflow may ship at all.
+        assert not _files(directory)
+        pytest.skip("private daughters ship no GitHub Actions workflows")
     has_release = request.param == "makeghrepo" or (
         "python" in gs.COMBOS[request.param]["languages"]
         and not gs.COMBOS[request.param].get("private", False)
     )
     assert (directory / "auto-release.yml").exists() is has_release
+    ASSETS[directory] = request.param == "makeghrepo" or bool(
+        gs.COMBOS[request.param].get("release_assets", False)
+    )
     return directory
 
 
@@ -114,12 +133,15 @@ def test_auto_release_isolates_write_credentials_from_project_code(workflows):
         step for step in build["steps"] if step.get("uses", "").startswith("actions/checkout@")
     )
     assert checkout["with"]["persist-credentials"] is False
-    assert publish["permissions"] == {"contents": "write", "actions": "read"}
-    download = next(
-        step for step in publish["steps"] if step.get("name") == "Download release artifacts"
-    )
-    assert download["env"]["ARTIFACT_ID"] == "${{ needs.build.outputs.artifact-id }}"
-    assert "actions/artifacts/$ARTIFACT_ID/zip" in download["run"]
+    downloads = [s for s in publish["steps"] if s.get("name") == "Download release artifacts"]
+    if attaches_assets(workflows):
+        assert publish["permissions"] == {"contents": "write", "actions": "read"}
+        (download,) = downloads
+        assert download["env"]["ARTIFACT_ID"] == "${{ needs.build.outputs.artifact-id }}"
+        assert "actions/artifacts/$ARTIFACT_ID/zip" in download["run"]
+    else:  # nothing is downloaded, so the release job needs no Actions read access either
+        assert publish["permissions"] == {"contents": "write"}
+        assert not downloads
     assert not any(
         command in step.get("run", "")
         for step in publish["steps"]
@@ -165,7 +187,13 @@ def test_tag_release_isolates_build_code_from_write_token(workflows):
 
 @pytest.mark.parametrize(
     "name",
-    [name for name, combo in gs.COMBOS.items() if {"js", "ts", "css"} & set(combo["languages"])],
+    [
+        name
+        for name, combo in gs.COMBOS.items()
+        if {"js", "ts", "css"} & set(combo["languages"])
+        and combo.get("release_assets")
+        and not combo.get("private")
+    ],
 )
 def test_npm_release_disables_lifecycle_scripts(tmp_path, name):
     root = gs.render_combo(name, tmp_path / "quiet-otter")
@@ -186,7 +214,8 @@ def test_auto_release_isolates_project_code_from_write_token(workflows):
     assert validation is not None
     assert validation["permissions"]["contents"] == "read"
     assert any("uv run pytest" in step.get("run", "") for step in validation["steps"])
-    assert any("uv build" in step.get("run", "") for step in validation["steps"])
+    builds = any("uv build" in step.get("run", "") for step in validation["steps"])
+    assert builds is attaches_assets(workflows)
     for step in validation["steps"]:
         if step.get("uses", "").startswith("actions/checkout@"):
             assert step["with"]["persist-credentials"] is False
@@ -361,3 +390,42 @@ def test_auto_release_downloads_use_verified_action_contract():
     commands = "\n".join(s.get("run", "") for s in inventory["steps"])
     assert "tests/release_fixtures.py verify dist" in commands
     assert "gh release" not in commands
+
+
+ARTIFACT_ACTIONS = ("actions/upload-artifact@", "actions/download-artifact@")
+
+
+def _all_steps(path: Path):
+    for job in yaml.safe_load(path.read_text())["jobs"].values():
+        yield from job.get("steps", [])
+
+
+def test_releases_attach_files_only_when_asked(workflows):
+    """Attachments are opt-in: the default release is a tag plus generated notes."""
+    for name in ("release.yml", "auto-release.yml"):
+        path = workflows / name
+        if not path.exists() or "plan" in yaml.safe_load(path.read_text())["jobs"]:
+            continue  # absent, or makeghrepo's own shared pipeline
+        steps = list(_all_steps(path))
+        uses = [step.get("uses", "") for step in steps]
+        commands = "\n".join(step.get("run", "") for step in steps)
+        has_artifacts = any(u.startswith(ARTIFACT_ACTIONS) for u in uses)
+        attaches = "dist/*" in commands
+        if attaches_assets(workflows):
+            continue
+        assert not has_artifacts, f"{name} moves artifacts although assets are off"
+        assert not attaches, f"{name} attaches files although assets are off"
+        assert "--generate-notes" in commands
+        assert "dist" not in commands, f"{name} still builds into dist while assets are off"
+
+
+@pytest.mark.parametrize("name", ["python-release-assets", "all-release-assets"])
+def test_release_assets_flag_restores_the_attachment_pipeline(tmp_path, name):
+    root = gs.render_combo(name, tmp_path / "quiet-otter")
+    release = root / ".github/workflows/release.yml"
+    steps = list(_all_steps(release))
+    assert any(s.get("uses", "").startswith("actions/upload-artifact@") for s in steps)
+    assert any(s.get("uses", "").startswith("actions/download-artifact@") for s in steps)
+    assert any(" dist/*" in s.get("run", "") for s in steps)
+    auto = root / ".github/workflows/auto-release.yml"
+    assert any(s.get("uses", "").startswith("actions/upload-artifact@") for s in _all_steps(auto))
