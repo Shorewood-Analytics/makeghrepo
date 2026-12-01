@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import subprocess
 import sys
 import tempfile
 import tomllib
@@ -42,6 +43,23 @@ class PackagingTests(unittest.TestCase):
             shared = checkout.parent / "src" / "makeghrepo"
             shared.mkdir(parents=True)
             checkout.mkdir()
+            subprocess.run(["git", "init", "-q", checkout.parent], check=True)
+            subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    checkout.parent,
+                    "-c",
+                    "user.name=Fixture",
+                    "-c",
+                    "user.email=fixture@example.invalid",
+                    "commit",
+                    "--allow-empty",
+                    "-qm",
+                    "fixture",
+                ],
+                check=True,
+            )
             (shared / "registry.py").write_text("registry")
             (shared / "sample.jinja").write_text("template")
             (shared / "__pycache__").mkdir()
@@ -57,7 +75,11 @@ class PackagingTests(unittest.TestCase):
             hook.initialize("standard", data)
             self.assertEqual(
                 set(data["force_include"].values()),
-                {"_shared/makeghrepo/registry.py", "_shared/makeghrepo/sample.jinja"},
+                {
+                    "_shared/makeghrepo/registry.py",
+                    "_shared/makeghrepo/sample.jinja",
+                    "_shared/makeghrepo/_template-revision",
+                },
             )
             extracted = root / "extracted"
             for source, relative in data["force_include"].items():
@@ -72,7 +94,11 @@ class PackagingTests(unittest.TestCase):
             hook.initialize("standard", wheel)
             self.assertEqual(
                 set(wheel["force_include"].values()),
-                {"makeghrepo/registry.py", "makeghrepo/sample.jinja"},
+                {
+                    "makeghrepo/registry.py",
+                    "makeghrepo/sample.jinja",
+                    "makeghrepo/_template-revision",
+                },
             )
             self.assertEqual(
                 sorted(Path(p).read_bytes() for p in data["force_include"]),

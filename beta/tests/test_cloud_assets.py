@@ -420,7 +420,9 @@ class CloudAssetsTests(unittest.TestCase):
                 contract.validate_bundle(self.plan, zip_bytes(payload), 12, 2)
         payload = dict(self.payload)
         content, mode = payload["source/uv.lock"]
-        payload["source/uv.lock"] = (content.replace(b'"9.1.1"', b'"9.1.2"'), mode)
+        changed = content.replace(b"https://pypi.org/simple", b"https://example.invalid/simple", 1)
+        self.assertNotEqual(content, changed)
+        payload["source/uv.lock"] = (changed, mode)
         result = contract.decode(payload.pop("result.json")[0])
         result["files"] = contract.inventory(payload)
         payload["result.json"] = (contract.canonical(result), 0o644)

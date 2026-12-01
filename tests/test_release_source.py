@@ -42,7 +42,7 @@ def test_release_source_is_validated_before_any_checkout_or_local_action():
         "fetch-depth": 0,
         "persist-credentials": False,
     }
-    assert steps[2]["uses"] == "./.github/actions/uv"
+    assert steps[2]["uses"] == "astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2"
 
 
 @pytest.mark.parametrize(
