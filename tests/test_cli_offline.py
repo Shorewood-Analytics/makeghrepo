@@ -1,4 +1,5 @@
 import os
+import shlex
 import subprocess
 import sys
 import tomllib
@@ -11,6 +12,28 @@ from typer.testing import CliRunner
 from makeghrepo import cli, github, gitops, scaffold
 
 runner = CliRunner()
+
+
+@pytest.mark.parametrize("lib", [False, True])
+def test_python_keyword_repository_generates_importable_daughter(tmp_path, lib):
+    dest = tmp_path / "output"
+    args = ["class", "python", "--render", str(dest)]
+    if lib:
+        args.append("--lib")
+    rendered = runner.invoke(cli.app, args)
+    assert rendered.exit_code == 0, rendered.output
+    result = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "tests"],
+        cwd=dest,
+        env={**os.environ, "PYTHONPATH": str(dest / "src"), "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"},
+        text=True,
+        capture_output=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    project = tomllib.loads((dest / "pyproject.toml").read_text())["project"]
+    assert project["name"] == "class"
+    assert project.get("scripts", {}) == ({} if lib else {"class": "class_:main"})
 
 
 @pytest.mark.parametrize("license_choice", [None, "none", "MIT"])
@@ -136,6 +159,51 @@ def test_demonstrated_library_command_ignores_stdin(tmp_path):
     assert (dest / "sqlite/schema.sql").is_file()
     assert (dest / "openapi.yaml").is_file()
     assert "not another command" not in result.output
+
+
+def test_sqlite_library_docs_describe_generated_scaffolding(tmp_path):
+    dest = tmp_path / "output"
+    result = runner.invoke(cli.app, ["python", "--lib", "sqlite", "api", "--render", str(dest)])
+    assert result.exit_code == 0, result.output
+    for filename in ("README.md", "AGENTS.md"):
+        documentation = (dest / filename).read_text()
+        assert 'sqlite3 -bail :memory: ".read sqlite/schema.sql"' in documentation
+        assert "Your application must open a database and apply the schema." in documentation
+        assert "Implement the API server separately." in documentation
+        assert "the app opens" not in documentation
+    schema = (dest / "sqlite/schema.sql").read_text()
+    assert "Applied to a fresh database on first" not in schema
+    assert "The file lives at" not in schema
+
+
+@pytest.mark.parametrize("private", [False, True])
+def test_api_docs_match_local_registry_checks(tmp_path, private):
+    dest = tmp_path / "output"
+    args = ["sample", "api", "--render", str(dest)]
+    if private:
+        args.append("--private")
+    result = runner.invoke(cli.app, args)
+    assert result.exit_code == 0, result.output
+    expected = [list(command) for command in scaffold.CHECKS["api"]]
+    for filename in ("README.md", "AGENTS.md"):
+        text = (dest / filename).read_text()
+        commands = [shlex.split(line) for line in text.splitlines() if line.startswith("npx ")]
+        assert commands == expected
+    if private:
+        readme = (dest / "README.md").read_text()
+        assert "CI runs the same ones" not in readme
+        assert "GitHub Actions is disabled" in readme
+
+
+@pytest.mark.parametrize("languages", [["ts"], ["js", "ts", "css"]])
+def test_typescript_docs_identify_the_static_checker(tmp_path, languages):
+    dest = tmp_path / "output"
+    result = runner.invoke(cli.app, ["sample", *languages, "--render", str(dest)])
+    assert result.exit_code == 0, result.output
+    for filename in ("README.md", "AGENTS.md"):
+        text = (dest / filename).read_text()
+        assert "TypeScript uses tsc for static checks." in text
+        assert ("ESLint checks JavaScript files." in text) == ("js" in languages)
 
 
 @pytest.mark.parametrize("option", ["--author", "--description", "--year"])

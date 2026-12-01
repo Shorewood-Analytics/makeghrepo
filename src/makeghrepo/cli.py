@@ -399,7 +399,7 @@ def main(
             offline_owner = names.validate_owner(owner if owner is not None else "someone")
             scaffold.render(render, {
                 "project_name": name,
-                "package_name": names.package_name(name),
+                "package_name": names.package_name(name, python="python" in langs),
                 "description": description if description is not None else "a test project",
                 "author_name": author if author is not None else "Test User",
                 "github_owner": offline_owner,
@@ -556,7 +556,7 @@ def main(
         author_name = gitops.author_from_git_config()[0] or user
         scaffold.render(dest, {
             "project_name": name,
-            "package_name": names.package_name(name),
+            "package_name": names.package_name(name, python="python" in langs),
             "description": name,
             # Only the name: an email would be published in the repo.
             "author_name": author_name,

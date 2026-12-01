@@ -35,31 +35,56 @@ and including **v0.51.0** contain optimized binaries and `.sha256` files; later
 releases are Python-only, so the commands below pin that tag instead of following
 the latest release. Existing tags and release assets are unchanged.
 
-| Platform | Asset suffix |
-| --- | --- |
-| Apple Silicon macOS | `aarch64-apple-darwin` |
-| Linux x86_64 | `x86_64-unknown-linux-gnu` |
-| Linux ARM64 | `aarch64-unknown-linux-gnu` |
+| Platform | Runtime requirement for v0.51.0 | Asset suffix |
+| --- | --- | --- |
+| Apple Silicon macOS | Mach-O arm64, minimum macOS 11.0 | `aarch64-apple-darwin` |
+| Linux x86_64 | ELF x86-64, glibc 2.39 or newer | `x86_64-unknown-linux-gnu` |
+| Linux ARM64 | ELF AArch64, glibc 2.39 or newer | `aarch64-unknown-linux-gnu` |
 
-The following Apple Silicon example installs under **`makeghrepo-rs`**, keeping the
-uv-managed `makeghrepo` executable intact. For Linux, change `target` to the matching
-suffix in the table. No Rust compiler is needed to install it.
+The Linux binaries use the GNU loader and link to libc, libm and libgcc_s.
+Musl-only systems, including standard Alpine installations, require a different
+build. The installer checks the OS, architecture and Linux libc before downloading.
+It verifies the exact [v0.51.0 release asset](https://github.com/Shorewood-Analytics/makeghrepo/releases/tag/v0.51.0)
+for that target before executing it. It installs under `makeghrepo-rs` alongside
+the uv-managed Python tool and uses no system package manager.
 
 ```sh
 (
   set -eu
-  target=aarch64-apple-darwin
-  version=v0.51.0  # last release with native binaries; the Rust port is parked (#150)
+  version=v0.51.0
+  case "$(uname -s)/$(uname -m)" in
+    Darwin/arm64)
+      target=aarch64-apple-darwin
+      digest=fb02b7d023fbce9f8a38cd5bacfe3fae0a6862b242d6e7d970adf76431dae4f8 ;;
+    Linux/x86_64)
+      target=x86_64-unknown-linux-gnu
+      digest=4788943983c671b397ff832ba1fa5f5857cbd228e4dd98a6cde8567dbb6c0bb8 ;;
+    Linux/aarch64)
+      target=aarch64-unknown-linux-gnu
+      digest=fa2f28138f8942ab885d3c2626aacb236bec4b6643087d5b8a57b0c50a0b9a6b ;;
+    *) echo "No v0.51.0 native binary for this OS and architecture." >&2; exit 1 ;;
+  esac
+  case "$target" in
+    *-linux-gnu)
+      if ! getconf GNU_LIBC_VERSION 2>/dev/null | awk -F '[ .]' '
+        $1 == "glibc" && $2 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/ {
+          ok = ($2 + 0 > 2 || ($2 + 0 == 2 && $3 + 0 >= 39))
+        }
+        END { exit !ok }'; then
+        echo "The v0.51.0 Linux native binary requires glibc 2.39 or newer." >&2
+        exit 1
+      fi ;;
+  esac
   download_dir=$(mktemp -d)
   trap 'rm -rf "$download_dir"' EXIT
+  name=makeghrepo-$target
   gh release download "$version" --repo Shorewood-Analytics/makeghrepo \
-    --pattern "makeghrepo-$target" --pattern "makeghrepo-$target.sha256" \
-    --dir "$download_dir"
+    --pattern "$name" --dir "$download_dir"
   cd "$download_dir"
   if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum -c "makeghrepo-$target.sha256"
+    printf '%s  %s\n' "$digest" "$name" | sha256sum -c -
   else
-    shasum -a 256 -c "makeghrepo-$target.sha256"
+    printf '%s  %s\n' "$digest" "$name" | shasum -a 256 -c -
   fi
   chmod 755 "makeghrepo-$target"
   binary_version=$("./makeghrepo-$target" --version)

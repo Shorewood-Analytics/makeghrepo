@@ -3,12 +3,22 @@
 import json
 import runpy
 import shutil
+import sys
 import zipfile
 from pathlib import Path
 
 import pytest
 
 CHECK = runpy.run_path(str(Path(__file__).parents[1] / "scripts/distribution-check"))
+
+
+def test_installed_renderer_check_rejects_an_unused_dependency(tmp_path):
+    binary = tmp_path / "makeghrepo"
+    binary.write_text("import copier, jinja2\nprint('rendered')\n")
+    with pytest.raises(RuntimeError, match="did not call Copier and Jinja"):
+        CHECK["check_renderer_calls"](
+            Path(sys.executable), [binary], {}, tmp_path / "renderer.stats"
+        )
 
 
 @pytest.mark.parametrize("change", ["content", "name", "executable", "extra", "symlink", "git"])

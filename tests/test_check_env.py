@@ -4,6 +4,7 @@ import os
 import shutil
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -44,6 +45,10 @@ def test_every_check_stage_receives_uv_policy(tmp_path, monkeypatch, skip):
         parent["MAKEGHREPO_SKIP_LOCAL_CHECKS"] = "1"
     monkeypatch.setattr(os, "environ", parent)
     monkeypatch.setattr(scaffold.shutil, "which", lambda _: "/synthetic/tool")
+    # Exercise the generic capability-probe path without giving the Dockerfile
+    # linter an artificial dependency on a running Docker Engine.
+    entry = replace(scaffold.LANGS["docker"], probe=("fixture-probe", "--version"))
+    monkeypatch.setitem(scaffold.LANGS, "docker", entry)
     calls = []
 
     def fake_run(cmd, **kwargs):
@@ -57,7 +62,7 @@ def test_every_check_stage_receives_uv_policy(tmp_path, monkeypatch, skip):
     if skip:
         assert commands == [("uv", "lock")]
     else:
-        assert ("docker", "info") in commands
+        assert ("fixture-probe", "--version") in commands
         assert ("uv", "sync", "--locked") in commands
         assert any(cmd[:2] == ("uv", "run") for cmd in commands)
     for _, env in calls:

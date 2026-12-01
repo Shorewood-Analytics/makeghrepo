@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import keyword
 import random
 import re
 from collections.abc import Callable
@@ -51,9 +52,11 @@ def validate_name(name: str) -> str:
     return name
 
 
-def package_name(name: str) -> str:
-    """Python import name for a repo name: ``quiet-otter`` -> ``quiet_otter``."""
+def package_name(name: str, *, python: bool = True) -> str:
+    """Derive a source name, escaping reserved Python import names when Python is selected."""
     pkg = name.replace("-", "_")
+    if python and keyword.iskeyword(pkg):
+        return pkg + "_"
     return f"_{pkg}" if pkg[0].isdigit() else pkg
 
 
