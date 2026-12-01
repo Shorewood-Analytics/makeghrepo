@@ -79,3 +79,47 @@ retention, checksums and verified provenance. The client must diagnose identity,
 repository/organization rights, Actions and workflow permissions, runner/SDK
 availability and quota/cost before dispatching useful work. Queued, failed and
 partially completed remote jobs must be resumable without every local toolchain.
+
+## Native bootstrap
+
+The Rust CLI checks the authenticated login, requested owner, repository and
+Projects access before creating a checkout. GitHub decides write permissions
+when each mutation is attempted. New checkouts are initialized in a sibling
+staging directory and installed at the requested name. A local lock covers the
+checkout through publication and configuration. A failed local check leaves
+the checkout and its marker ready for the same command.
+
+The first repository creation request uses a unique, non-secret suffix in the
+description. If the response is lost, a retry can recognize that creation and
+record the numeric repository ID in `.git/makeghrepo.json`. The first settings
+update restores the requested description. Later runs refuse a missing or
+replaced recorded ID. A schema-1 checkout from the Python CLI can resume using
+its recorded owner, name, visibility, languages and license. When the legacy
+marker has no ID and the remote already exists, inspect and restore its matching
+origin if necessary. A missing origin on an ID-bound checkout is repaired.
+
+Before publishing, the native CLI confirms the effective visibility and either
+public push protection or disabled private Actions. It pushes the verified
+initial commit to `main`. A failed branch lookup stops publication. If remote
+`main` already exists, later local commits stay local. Inspect the printed URL
+after any transport failure, including a lost push response.
+
+The marker also records the Project selection, creation intent and confirmed
+Project node ID. The first lookup uses the chosen number or exact title under
+the repository owner. A retry follows the recorded board ID even after a rename.
+Duplicate titles on the first lookup or a missing recorded board require
+inspection of the owner's Projects. If creation is still uncertain, inspect the board list before retrying.
+After verifying that creation failed, an administrator may clear only
+`project_creation_pending` in the local marker to authorize a fresh attempt.
+
+A retry preserves the initial commit message and combines the recorded branch
+policy with any additional restrictions you request. It replays pending merge
+options after an interruption. Once the CLI confirms the repository settings
+and branch rules, a plain re-run preserves the current merge choices. Explicit
+merge options can correct a pending selection. A dry-run on a recorded checkout
+reads the marker and shows the effective local choices.
+
+The native branch and PR commands also support retries. Repeating branch
+creation checks the exact target commit. A differing ref stops the command.
+Repeating `pr open` looks up the existing open PR for the head and base, and
+`pr ready` checks the PR's current draft state before requesting review.

@@ -43,6 +43,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/uv
+      - name: Native toolchain
+        if: env.RELEASE == ''
+        run: rustup toolchain install stable --profile minimal
       - name: Clean installations and Git upgrade
         if: env.RELEASE == ''
         run: |

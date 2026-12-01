@@ -1,29 +1,38 @@
 # makeghrepo
 
-One command creates a new, fully configured GitHub repo: public by default, and ready for any language or the ones you name.
-
-It exists to save keystrokes, and so that AI coding agents can start new repos without broad shell or GitHub admin access.
-
-Experimental work lives in the separate [makeghrepo-beta package](beta/README.md).
-Its first increment adds transactional offline generation and a genuine
-`--dry-run`; installing it as a uv tool does not replace `makeghrepo`. See the
-[numbered platform roadmap](docs/roadmap.md) for the ten-minute working-project
-target, current evidence and remaining scope.
+Create a GitHub repository from the terminal. The native Rust CLI embeds the
+language registry and templates, builds the initial Git commit, and configures
+the repository through GitHub's REST and GraphQL APIs.
 
 ## Install
+
+From this checkout on Linux or macOS, install the native command with Cargo.
+
+```sh
+cargo install --locked --path .
+makeghrepo --help
+```
+
+With Cargo's bin directory on your shell PATH, `makeghrepo` works from any directory.
+Try `makeghrepo --random-name` to print a name or `makeghrepo demo rust -n` to
+preview a repository. Running `makeghrepo` by itself creates a language-neutral
+repository with an available random name.
+
+Live creation uses Git. The native client reads `GH_TOKEN`, then `GITHUB_TOKEN`,
+then your existing `gh auth login` for github.com. A classic token needs
+`repo`, `workflow` and `project` scopes for the full bootstrap. Select
+`--project none` to skip the board and its permission requirement. Local
+checks use the selected languages' tools.
+
+The Python/Copier CLI uses `gh` for GitHub operations and remains available through uv.
 
 ```sh
 uv tool install git+https://github.com/Shorewood-Analytics/makeghrepo
 ```
 
-makeghrepo uses the token `gh` already has: a classic PAT with `repo`, `workflow`
-(to push workflow files) and `project` (for project boards) scopes. Add a missing
-scope to that PAT at <https://github.com/settings/tokens>.
-
-Update the existing unpinned Git installation with `uv tool upgrade makeghrepo`,
-then check `makeghrepo --version`. Python and Copier remain supported. See
-[installation and updates](docs/install.md) for pinned installs and the last
-prebuilt Rust binaries (v0.51.0).
+See [installation and updates](docs/install.md) for side-by-side
+installs, mise, shell PATH setup and updating an existing uv installation.
+The experimental cloud build has a separate [beta command](beta/README.md).
 
 ## Use
 
@@ -45,13 +54,54 @@ makeghrepo quiet-otter python --render ./preview
 
 Languages: `python` `rust` `swift` `js` `css` `c` `cpp` `objc` `objcpp` `api` `postgres` `sql` `docker` `shell` `go` `ts` `ruby` `sqlite`. Aliases like `c++`, `objc++`, `rest`, `pg`, `golang`, `typescript` and `rb` also work.
 
+### GitHub options in the native CLI
+
+| Task | Command or bootstrap option |
+| --- | --- |
+| Print a name available locally and to an organization | `makeghrepo --random-name --available --owner my-org` |
+| Link an existing Project | `--project number:7` or `--project 'title:Engineering roadmap'` |
+| Reuse or create a Project named after the repo | `--project auto` (default) |
+| Set the initial Git commit message | `--commit-message 'Start the CLI'` |
+| Choose how PRs can merge | `--merge-methods merge,squash,rebase` (all three on creation) |
+| Choose the text GitHub suggests when merging | `--squash-commit-title pr-title --squash-commit-message commit-messages` or `--merge-commit-title pr-title --merge-commit-message pr-body` |
+| Require reviews or signed commits on main | `--required-approvals 2 --require-signed-commits` |
+| Enforce classic main protection, including administrators | `--classic-branch-protection` |
+| Restrict creation of matching branches | `--restrict-branch-creation 'release/*'` (repeat for more patterns) |
+
+Add `-n` to preview a bootstrap with these options. Custom branch protection
+requires a public bootstrap. Private bootstrap disables Actions before publication.
+For defaults, accepted values and examples, run `makeghrepo --help`.
+
+### Work with branches and pull requests
+
+These commands accept an existing GitHub repository from any working directory.
+For example, on a repository named `my-org/widget`:
+
+```sh
+makeghrepo branch create my-org/widget feature/cli
+# Commit and push your changes to feature/cli using Git.
+makeghrepo pr open my-org/widget --head feature/cli \
+  --title 'Add CLI entry point' --draft
+makeghrepo pr list my-org/widget
+makeghrepo pr status my-org/widget 12
+makeghrepo pr ready my-org/widget 12
+```
+
+Use the PR number printed by `pr open` or `pr list`. Status includes the
+current head, review decision and checks. To merge a reviewed PR explicitly,
+run `makeghrepo pr merge my-org/widget 12 --method squash`. The command checks
+the PR, reviews, merge queue and CI status, pins the request to the checked head
+commit and reports the resulting commit. `branch create` also accepts `--from BRANCH`
+or `--from-commit SHA`. Run `makeghrepo branch --help` or `makeghrepo pr --help`
+for command details. The explicit `makeghrepo github pr` and `makeghrepo github
+branch` forms work too. Bare names such as `makeghrepo pr rust` still scaffold
+repositories.
+
 The first positional word is a repository name unless it is reserved by the
 installed language registry. Every later positional must be reserved; an unknown
 word is an error. Flags retain their explicit meanings, including
 `makeghrepo python --lib sqlite api`. Names keep their existing normalization
-(`My Repo` becomes `my-repo`); normalization never selects an action. Piped stdin
-is not a source of commands. Python dispatches the registry's declared actions
-through fixed `match`/`case` branches, then renders with Copier/Jinja.
+(`My Repo` becomes `my-repo`); normalization never selects an action. Both CLIs resolve these words against the same installed registry.
 
 `--render DIR` previews the packaged template offline, without authentication,
 GitHub requests, local checks, or creating a git repository or resume marker.
@@ -69,7 +119,10 @@ prints the planned bootstrap and returns without writing files, running commands
 or making network requests. GitHub identity, name availability, remote state and
 resume metadata are reported as unverified. It cannot be combined with `--render`.
 
-If anything fails, fix it and run the same command again. The repo already exists, so makeghrepo skips creating it and only finishes what's missing: pushing `main` and re-applying settings. Every setting is safe to re-apply.
+After a failure, inspect the reported GitHub URL and local path, then repeat the
+same command. The native CLI checks the recorded repository identity and reads
+back publication protection before the first push. A settings-only retry leaves
+later local commits unpublished. [Recovery details](docs/recovery.md#native-bootstrap).
 
 makeghrepo only resumes folders it created itself. It records that, along with the visibility, languages and license you chose, in `.git/makeghrepo.json`, which is never committed. It refuses any other git repo at that path, so an unrelated local project can't be published by accident. A re-run keeps the original visibility, languages and license. `--private` on a repo created public is refused rather than ignored, and makeghrepo never changes an existing repo's visibility.
 
@@ -78,8 +131,7 @@ New projects have **no license by default**, whether public or private: no `LICE
 Projects go in `~/code/GitHub/<name>`. Set `MAKEGHREPO_DIR` to use another folder.
 
 `--owner LOGIN` (or `MAKEGHREPO_OWNER`) creates the repository in an organization
-instead of your account. makeghrepo checks the login with the authenticated `gh`
-token first: your own login behaves as if the flag were absent, another user's
+instead of your account. makeghrepo checks the login with the authenticated GitHub account first: your own login behaves as if the flag were absent, another user's
 account is refused, and an organization is accepted. Whether that organization lets
 you create a repo of the requested visibility is GitHub's decision at creation time;
 a refusal there stops the run before anything is pushed. The commit identity stays
@@ -87,11 +139,12 @@ yours. Resuming an organization project needs the same `--owner`; the resume mar
 records it and a mismatch is refused. Organization repositories get the PR/CI gate
 **without** an owner bypass — see [owner pushes](docs/owner-pushes.md#organizations).
 
-No git identity or GitHub auth setup needed beyond the token described under Install: makeghrepo falls back to a `users.noreply.github.com` commit identity if none is configured, and never touches your global git config.
+If Git has no commit identity configured, makeghrepo sets a local
+`users.noreply.github.com` identity in the new checkout.
 
 Local checks run third-party code: npm packages, pinned `npx`/`uvx` tools, and the new project's own tests. They run with credential *channels* removed from the environment: no `GH_*`/`GITHUB_*` variables, no keyring session, no ssh agent. That is not isolation: a check can still read files under your home directory, including `gh`'s stored token (#113 tracks an OS-level sandbox). Until then, treat a generated project's checks like any code you run by hand. npm installs use `--ignore-scripts`. Checks that can't work on this machine are skipped and left to CI, which runs them on GitHub:
 
-Local checks also remove `UV_GITHUB_TOKEN` and disable uv dotenv loading. They ignore inherited `UV_ENV_FILE`, `UV_PROJECT`, `UV_NO_PROJECT`, `UV_WORKING_DIR`, and `UV_PROJECT_ENVIRONMENT`, and `UV_ISOLATED`. The latter must not make `uv run --no-sync` bypass the synced project environment. In particular, `UV_NO_PROJECT` must not make later `uv run` checks ignore the project and use an unrelated active `VIRTUAL_ENV`. Normal uv workspace and configuration discovery still apply. The parent environment used by `gh` is unchanged. This policy also covers required lockfile commands when other local checks are skipped; it does not sandbox dependency resolution, installation, or builds.
+Local checks also remove `UV_GITHUB_TOKEN` and disable uv dotenv loading. They ignore inherited `UV_ENV_FILE`, `UV_PROJECT`, `UV_NO_PROJECT`, `UV_WORKING_DIR`, and `UV_PROJECT_ENVIRONMENT`, and `UV_ISOLATED`. The latter must not make `uv run --no-sync` bypass the synced project environment. In particular, `UV_NO_PROJECT` must not make later `uv run` checks ignore the project and use an unrelated active `VIRTUAL_ENV`. Normal uv workspace and configuration discovery still apply. The CLI uses its original environment for authentication. This policy also covers required lockfile commands when other local checks are skipped; it does not sandbox dependency resolution, installation, or builds.
 
 - ObjC/ObjC++ need macOS.
 - Docker needs a daemon that answers `docker info`.
@@ -103,11 +156,11 @@ On a constrained host (no cooling, a minimal CI runner) set `MAKEGHREPO_SKIP_LOC
 
 ## What it does
 
-1. Renders one copier template (`src/makeghrepo/templates/project/`). The shared base is always included; each language you name adds its own files.
-2. Runs each language's lint, test and build locally, skipping any tool that isn't installed (CI still runs it). A failed check stops this invocation before its GitHub creation/push steps. The recovery message identifies the target and earlier lookup result; it does not establish whether an earlier attempt published anything. See [effect accounting and recovery](docs/recovery.md).
-3. Runs `git init -b main`, `git add --all`, `git commit -m setup`.
+1. Renders the shared template in `src/makeghrepo/templates/project/` and initializes a Git repository on `main`. Each selected language adds its own files.
+2. Runs each language's lint, test and build locally, skipping any tool that isn't installed (CI still runs it). A failed check stops this invocation before its GitHub creation/push steps. The recovery message identifies the target and retained checkout. See [effect accounting and recovery](docs/recovery.md).
+3. Stages the generated files and creates the initial `setup` commit.
 4. Creates the GitHub repo empty, then configures it:
-   - new repos allow every merge method (merge commit, squash, rebase), auto-merge and branch updates on, delete branches after merge, wiki off. Re-running on an existing repo never widens its merge methods or drops its saved linear-history/squash-only rules (roadmap #9)
+   - new repos default to all three merge methods, enable auto-merge and branch updates, delete branches after merge, and turn the wiki off. A plain re-run preserves existing merge settings. Explicit merge options must be compatible with the existing main rules.
    - Dependabot alerts and security fixes
    - public repos: secret scanning, push protection, private vulnerability reporting
    - **pushes `main`**, after public push protection is on or private Actions are disabled
@@ -129,7 +182,7 @@ On a constrained host (no cooling, a minimal CI runner) set `MAKEGHREPO_SKIP_LOC
 - `release.yml`: push a `v*` tag and it publishes a GitHub Release. For Python the version *is* the tag (hatchling + uv-dynamic-versioning, nothing to bump by hand): it checks the tag against the computed version, tests, runs `uv audit` and `uv build`, and attaches `dist/*`. For Rust it checks the tag against `Cargo.toml`, tests, builds a release binary and attaches it with a `SHA256SUMS` file. For Go it tests and attaches static linux amd64 and arm64 binaries with `SHA256SUMS`. For C/C++ (without ObjC) it builds Release, runs ctest and attaches the linux x86_64 binaries with `SHA256SUMS`. For js/ts/css it attaches the `npm pack` tarball.
 - `auto-release.yml` (public Python repos): every merge to `main` waits for that commit's `ci` check, then tags the next minor version and publishes the release. Generated projects retain their own release workflow; makeghrepo's repository pipeline is described below.
 
-makeghrepo itself uses one shared automatic/manual release build graph. The exact source commit selects one stable tag version (a retry reuses its existing tag). A read-only build runner verifies the Python wheel/sdist metadata against the selected version. A fresh checkout-free publisher has write authority for its whole job, executes only reviewed workflow code, and independently verifies the downloaded inventories before any publication request. Uploads first form a draft release; a remote digest/size check verifies the complete two-asset set (wheel and sdist) before publication. A failed build or upload leaves no newly public partial release. Recover a failed draft by re-running auto-release on its source or Release on its existing stable tag. Drafts are resolved through `gh release view` and verified using their validated numeric REST ID. Both authorized callers hold the same publication queue while reading every release-list page, comparing published stable versions numerically, and explicitly setting `make_latest=true` only when the candidate is at least as new as their maximum; otherwise they send `false`. Malformed or ambiguous evidence leaves the release as a draft. This ordering guarantee applies to those serialized callers: GitHub documents no conditional release PATCH, so an external publisher outside the queue can race the read/update and must be coordinated separately. Creation dates and the legacy latest policy do not determine this decision. Existing public releases are verified and never overwritten; older incomplete releases require explicit review. No source branch/version-bump commit is pushed.
+makeghrepo itself uses one shared automatic/manual release build graph. The exact source commit selects one stable tag version (a retry reuses its existing tag). Read-only build runners verify each native binary's version and checksum and the Python wheel/sdist metadata against the selected version. A fresh checkout-free publisher has write authority for its whole job, executes only reviewed workflow code, and independently verifies the downloaded inventories before any publication request. Uploads first form a draft release; a remote digest/size check verifies all eight assets (three binaries, their checksums, the wheel and sdist) before publication. A failed build or upload leaves no newly public partial release. Recover a failed draft by re-running auto-release on its source or Release on its existing stable tag. Drafts are resolved through `gh release view` and verified using their validated numeric REST ID. Both authorized callers hold the same publication queue while reading every release-list page, comparing published stable versions numerically, and explicitly setting `make_latest=true` only when the candidate is at least as new as their maximum; otherwise they send `false`. Malformed or ambiguous evidence leaves the release as a draft. This ordering guarantee applies to those serialized callers: GitHub documents no conditional release PATCH, so an external publisher outside the queue can race the read/update and must be coordinated separately. Creation dates and the legacy latest policy do not determine this decision. Existing public releases are verified and never overwritten; older incomplete releases require explicit review. No source branch/version-bump commit is pushed.
 
 Main-push CI runs independently for each run; only superseded PR runs are canceled. Auto-releases use GitHub's native `queue: max` to serialize releases without replacing pending runs. The queue holds at most 100 pending runs; overflow runs are canceled. Queue order follows arrival at the concurrency group, not necessarily commit order. Failed CI still blocks that commit's release. These are platform limits on the every-merge release policy; see [GitHub's concurrency documentation](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency).
 
@@ -152,17 +205,14 @@ Main-push CI runs independently for each run; only superseded PR runs are cancel
 | docker | `Dockerfile` for your language (non-root, `/data` volume), `compose.yaml` (app service, `appdata` volume), `.dockerignore` | hadolint, `docker build` (CI) |
 | shell | `scripts/hello.sh` | shellcheck |
 
-## Rust implementation
-
-The Rust implementation is parked on the `rust` branch (see #150).
-
-Releases up to v0.51.0 still carry its prebuilt binaries; later releases are
-Python-only. Generating Rust *projects* (`makeghrepo NAME rust`) is unchanged. See
-[the native binaries section](docs/install.md#native-rust-binaries-parked).
-
 ## Develop
 
 ```sh
+cargo fmt --check
+cargo clippy --all-targets --locked -- -D warnings
+cargo test --locked
+python3 scripts/native-api-check target/debug/makeghrepo --evidence evidence.json
+
 uv sync
 uv run ruff format && uv run ruff check
 uv run pytest              # includes slow end-to-end tests for python and rust (network)
@@ -173,6 +223,7 @@ uv run pytest -m "not slow"
 
 makeghrepo's own CI does all the real verification on GitHub runners; nothing needs to run on a dev machine.
 
+- **`native`** runs the Rust tests, matches every shared golden snapshot, and exercises REST, GraphQL and real Git HTTPS against a loopback service. Its `native-api-evidence` artifact records the commands, API operations and outcomes.
 - **`test`:** ruff, the full pytest suite, and the golden snapshots.
 - **`templates`:** renders every combo in `tests/golden_snapshots.py` and runs the generated project's own local checks on real toolchains. ObjC combos run on macOS.
 - **`actionlint`:** lints makeghrepo's workflows and every generated one.

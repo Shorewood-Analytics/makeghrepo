@@ -3,8 +3,7 @@
 
 The candidate path upgrades an unpinned local Git source from v0.33.0 to this
 checkout. Its v0.34.0 tag exists only inside a disposable clone. --release instead
-downloads a published wheel and verifies its version first. The Rust
-implementation and its native binaries are parked on the rust branch (#150).
+downloads published artifacts and verifies their version and native checksum.
 Neither path creates GitHub repositories, pushes refs, or changes user tools.
 """
 
@@ -138,6 +137,15 @@ def wheel_version(path: Path) -> str:
     require(parsed["Name"] == "makeghrepo", "unexpected wheel project")
     require(bool(parsed["Version"]), "wheel has no version")
     return parsed["Version"]
+
+
+def verify_checksum(binary: Path, checksum: Path) -> str:
+    # Accept only the one exact asset, never paths or extra commands from a checksum file.
+    match = re.fullmatch(r"([0-9a-f]{64})  (\S+)\n?", checksum.read_text())
+    require(match is not None and match[2] == binary.name, "invalid native checksum manifest")
+    actual = sha256(binary)
+    require(actual == match[1], "native release checksum mismatch")
+    return actual
 
 
 def rendered_files(root: Path) -> dict[str, tuple[bool, bytes]]:
@@ -290,18 +298,59 @@ def check_installed_tools(tools: dict[str, Path], version: str, root: Path, env:
     bootstrap = Path(__file__).resolve().with_name("bootstrap-check")
     require(bootstrap.is_file(), "scripts/bootstrap-check is required for distribution acceptance")
     report = root / "bootstrap-evidence.json"
-    checked = {"python-wheel": tools["python-wheel"]}
-    run([sys.executable, bootstrap, *checked.values(), "--output", report], env=env, timeout=300)
-    bootstrap_results = json.loads(report.read_text())
-    return {
-        "render_cases": results,
-        "bootstrap": {
-            name: bootstrap_results[str(binary.resolve())] for name, binary in checked.items()
-        },
+    wheel = tools["python-wheel"]
+    run([sys.executable, bootstrap, wheel, "--output", report], env=env, timeout=300)
+    results_by_tool = {"python-wheel": json.loads(report.read_text())[str(wheel.resolve())]}
+    if "rust" in tools:
+        native = Path(__file__).resolve().with_name("native-api-check")
+        results_by_tool["rust"] = run(
+            [sys.executable, native, tools["rust"]], env=env, timeout=300
+        ).splitlines()
+    return {"render_cases": results, "bootstrap": results_by_tool}
+
+
+def check_native_shell(binary: Path, root: Path, env: dict, launcher: tuple = ()) -> dict:
+    lines = run(
+        [
+            *launcher,
+            "/bin/sh",
+            "-ec",
+            "command -v makeghrepo\nmakeghrepo --version\nmakeghrepo --random-name",
+        ],
+        env=env,
+        cwd=root,
+        timeout=30,
+    ).splitlines()
+    require(len(lines) == 3, f"unexpected installed tool output: {lines}")
+    executable, version, name = lines
+    require(Path(executable).resolve() == binary.resolve(), f"shell selected {executable}")
+    require(version == f"makeghrepo {CANDIDATE_VERSION}", f"wrong installed version: {version}")
+    require(re.fullmatch(r"[a-z]+-[a-z]+", name) is not None, f"invalid generated name: {name!r}")
+    return {"executable": binary.name, "version": version, "generated_name": name}
+
+
+def check_mise_install(source: Path, commit: str, root: Path, env: dict) -> dict:
+    mise_env = {
+        **{k: v for k, v in env.items() if not k.startswith("MISE_")},
+        "MISE_CONFIG_DIR": str(root / "mise-config"),
+        "MISE_DATA_DIR": str(root / "mise-data"),
+        "MISE_CACHE_DIR": str(root / "mise-cache"),
+        "MISE_STATE_DIR": str(root / "mise-state"),
+        "MAKEGHREPO_VERSION": CANDIDATE_VERSION,
     }
+    tool = f"cargo:{source.as_uri()}@rev:{commit}"
+    run(["mise", "use", "--global", tool], cwd=root, env=mise_env, timeout=1500)
+    binary = Path(run(["mise", "which", "makeghrepo"], cwd=root, env=mise_env))
+    require(
+        binary.resolve().is_relative_to(root / "mise-data" / "installs"),
+        f"mise selected a tool outside its isolated install directory: {binary}",
+    )
+    return check_native_shell(binary, root, mise_env, ("mise", "exec", "--"))
 
 
-def candidate_check(repo: Path, target: str, root: Path, evidence: dict, env: dict) -> None:
+def candidate_check(
+    repo: Path, target: str, root: Path, evidence: dict, env: dict, *, mise: bool = False
+) -> None:
     source = root / "source"
     with stage(evidence, "prepare isolated Git source"):
         require(
@@ -354,6 +403,33 @@ def candidate_check(repo: Path, target: str, root: Path, evidence: dict, env: di
         require(wheel_version(wheel) == CANDIDATE_VERSION, "candidate wheel version mismatch")
         evidence.update(version=CANDIDATE_VERSION, artifacts={wheel.name: sha256(wheel)})
     wheel_env = tool_env(root / "wheel-install", env)
+    with stage(evidence, "install native release CLI"):
+        install = root / "native-install"
+        run(
+            [
+                "cargo",
+                "+stable",
+                "install",
+                "--locked",
+                "--path",
+                source,
+                "--root",
+                install,
+                "--target",
+                target,
+            ],
+            env={**env, "MAKEGHREPO_VERSION": CANDIDATE_VERSION},
+            timeout=1500,
+        )
+        binary = install / "bin/makeghrepo"
+        evidence["artifacts"][f"makeghrepo-{target}"] = sha256(binary)
+        # Exercise the bare command from outside the source tree in a fresh shell.
+        evidence["cargo_tool"] = check_native_shell(
+            binary, root, {**env, "PATH": str(binary.parent)}
+        )
+    if mise:
+        with stage(evidence, "install native Git revision with mise cargo backend"):
+            evidence["mise_tool"] = check_mise_install(source, candidate, root, env)
     with stage(evidence, "clean wheel install"):
         python_wheel = install_wheel(wheel, wheel_env)
         require(
@@ -373,6 +449,7 @@ def candidate_check(repo: Path, target: str, root: Path, evidence: dict, env: di
             check_installed_tools(
                 {
                     "python-wheel": python_wheel,
+                    "rust": binary,
                     "python-git": Path(git_env["UV_TOOL_BIN_DIR"]) / "makeghrepo",
                 },
                 CANDIDATE_VERSION,
@@ -399,15 +476,33 @@ def release_check(tag: str, target: str, root: Path, evidence: dict, env: dict) 
         run(release_download_command(slug, tag, downloads, wheel.name))
         require(wheel_version(wheel) == version, "published wheel version does not match its tag")
         evidence["artifacts"] = {wheel.name: sha256(wheel)}
+        tools = {}
+        source = Path(__file__).resolve().parents[1]
+        files = run(["git", "ls-tree", "--name-only", tag, "Cargo.toml"], cwd=source, env=env)
+        if files == "Cargo.toml":
+            binary = downloads / f"makeghrepo-{target}"
+            checksum = downloads / (binary.name + ".sha256")
+            for asset in (binary, checksum):
+                run(release_download_command(slug, tag, downloads, asset.name))
+            evidence["artifacts"][binary.name] = verify_checksum(binary, checksum)
+            evidence["artifacts"][checksum.name] = sha256(checksum)
+            binary.chmod(0o755)
+            tools["rust"] = binary
     with stage(evidence, "clean published wheel install"):
-        python = install_wheel(wheel, tool_env(root / "wheel-install", env))
+        tools["python-wheel"] = install_wheel(wheel, tool_env(root / "wheel-install", env))
     with stage(evidence, "published CLI, renderer, and bootstrap parity"):
-        evidence.update(check_installed_tools({"python-wheel": python}, version, root, env))
+        evidence.update(check_installed_tools(tools, version, root, env))
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--release", metavar="TAG", help="test published assets instead of source")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--release", metavar="TAG", help="test published assets instead of source")
+    source.add_argument(
+        "--mise",
+        action="store_true",
+        help="also install the candidate through mise's Cargo backend",
+    )
     parser.add_argument("--expected-target", choices=sorted(TARGETS.values()))
     parser.add_argument("--evidence", type=Path, default=Path("distribution-evidence.json"))
     args = parser.parse_args()
@@ -423,7 +518,9 @@ def main() -> int:
             if args.release:
                 release_check(args.release, target, root, evidence, env)
             else:
-                candidate_check(Path(__file__).resolve().parents[1], target, root, evidence, env)
+                candidate_check(
+                    Path(__file__).resolve().parents[1], target, root, evidence, env, mise=args.mise
+                )
         evidence["status"] = "passed"
         return 0
     except (

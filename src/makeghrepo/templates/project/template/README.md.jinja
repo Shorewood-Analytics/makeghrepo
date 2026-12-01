@@ -11,7 +11,26 @@ Run these before opening a PR. CI runs the same ones.
 ```
 
 [% if not private %]
-[% if github_org %]
+[% if bootstrap_policy | default(false) %]
+Bootstrap protects `main` from force pushes and deletion. Pull requests require an up-to-date, passing GitHub Actions `ci` check.
+[% if bootstrap_policy.everyone %]
+Everyone, including the owner, must use a pull request.
+[% else %]
+The personal repository owner can push directly. Agents must use a pull request and wait for CI even when authenticated as the owner.
+[% endif %]
+[% if bootstrap_policy.approvals %]
+Merging requires [[ bootstrap_policy.approvals ]] approving review[% if bootstrap_policy.approvals != 1 %]s[% endif %].
+[% endif %]
+[% if bootstrap_policy.classic %]
+Classic branch protection also enforces pull requests and CI for administrators.
+[% endif %]
+[% if bootstrap_policy.signed %]
+After the initial push, `main` requires signed commits.
+[% endif %]
+[% if bootstrap_policy.restrict_creation %]
+The `restrict-branch-creation` ruleset lists the branch patterns that nobody may create.
+[% endif %]
+[% elif github_org %]
 Every change to `main` goes through a PR (merge, squash or rebase) with passing, up-to-date `ci`. This `[[ github_owner ]]` organization repository grants no bypass, so that applies to owners, members and agents alike (see `AGENTS.md`). Force-push and deletion remain blocked for everyone.
 [% else %]
 The owner (`[[ github_owner ]]`) may push their own work directly to `main` without a PR or passing CI. CI still runs after a push; releases retain their CI gates. Force-push and deletion remain blocked for everyone.
@@ -20,4 +39,8 @@ Other accounts must use a PR (merge, squash or rebase) with passing, up-to-date 
 [% endif %]
 [% else %]
 GitHub Actions is disabled and no ruleset is installed for this private repo on GitHub Free. Run checks locally. Agents still work on branches and open PRs (see `AGENTS.md`).
+[% endif %]
+[% if bootstrap_policy | default(false) %]
+
+The enabled merge methods at creation are **[[ bootstrap_policy.methods | join(", ") ]]**. See the [repository settings](https://github.com/[[ github_owner ]]/[[ project_name ]]/settings) for the current policy.
 [% endif %]

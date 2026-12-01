@@ -10,7 +10,7 @@ from makeghrepo import github
 
 @pytest.fixture
 def github_defaults():
-    # A shared policy contract (the parked Rust port read it too); not a rendered snapshot.
+    # Shared with the native CLI ruleset and settings tests.
     return json.loads((Path(__file__).parent / "fixtures/github_defaults.json").read_text())
 
 

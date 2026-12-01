@@ -1,0 +1,1134 @@
+#!/usr/bin/env python3
+"""Exercise the installed native CLI against a loopback GitHub fixture and real Git HTTPS.
+
+The fixture accepts CONNECT for exactly two names, terminates TLS locally, serves
+REST/GraphQL responses and routes Git smart HTTP to a disposable bare repository.
+It has no upstream connection. The production executable uses its normal URLs.
+"""
+
+# Assertions define this acceptance test. All credentials and key material are disposable.
+# ruff: noqa: S101
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import json
+import os
+import re
+import shutil
+import ssl
+import subprocess
+import tempfile
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlsplit
+
+TOKEN = "native-fixture-token"  # noqa: S105
+USER = "native-tester"
+ORG = "test-org"
+GIT = shutil.which("git")
+assert GIT
+
+
+def certificates(directory):
+    def run(*args):
+        subprocess.run(["openssl", *args], cwd=directory, capture_output=True, check=True)
+
+    run(
+        "req",
+        "-new",
+        "-x509",
+        "-newkey",
+        "rsa:2048",
+        "-nodes",
+        "-days",
+        "1",
+        "-subj",
+        "/CN=makeghrepo fixture CA",
+        "-keyout",
+        "ca.key",
+        "-out",
+        "ca.pem",
+    )
+    run(
+        "req",
+        "-new",
+        "-newkey",
+        "rsa:2048",
+        "-nodes",
+        "-subj",
+        "/CN=api.github.com",
+        "-keyout",
+        "server.key",
+        "-out",
+        "server.csr",
+    )
+    (directory / "ext").write_text(
+        "subjectAltName=DNS:api.github.com,DNS:github.com\n"
+        "basicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n"
+    )
+    run(
+        "x509",
+        "-req",
+        "-in",
+        "server.csr",
+        "-CA",
+        "ca.pem",
+        "-CAkey",
+        "ca.key",
+        "-CAcreateserial",
+        "-days",
+        "1",
+        "-extfile",
+        "ext",
+        "-out",
+        "server.pem",
+    )
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(directory / "server.pem", directory / "server.key")
+    return context
+
+
+class GitHub:
+    def __init__(self, root, name, org):
+        self.owner = ORG if org else USER
+        self.account = {"login": self.owner, "type": "Organization" if org else "User", "id": 123}
+        self.name = name
+        self.slug = f"{self.owner}/{name}"
+        self.root = root
+        self.remote = root / (self.slug + ".git")
+        self.repo = None
+        self.rules = {}
+        self.inherited_rules = []
+        self.labels = {}
+        self.board = None
+        self.linked = False
+        self.actions = True
+        self.operations = []
+        self.invocations = []
+        self.outcomes = {}
+        self.classic = None
+        self.pull = None
+        self.pulls = []
+        self.review = "REVIEW_REQUIRED"
+        self.queue = None
+        self.checks = "SUCCESS"
+        self.candidates = []
+        self.fault = None
+
+    def last_call_read_only(self):
+        return all(
+            op["method"] == "GET"
+            or op.get("graphql", "").startswith("query ")
+            or op["path"].endswith("/git-upload-pack")
+            for op in self.invocations[-1]["operations"]
+        )
+
+    def ref_sha(self, branch):
+        ref = f"refs/heads/{branch}"
+        result = subprocess.run(
+            [GIT, "-C", self.remote, "show-ref", "--verify", "--hash", ref],
+            capture_output=True,
+            text=True,
+        )
+        return result.stdout.strip() if result.returncode == 0 else None
+
+    def ref(self, branch):
+        sha = self.ref_sha(branch)
+        if sha is None:
+            return 404, {"message": "Reference not found"}
+        return 200, {"ref": f"refs/heads/{branch}", "object": {"type": "commit", "sha": sha}}
+
+    def branch_api(self, method, route, body):
+        if route.startswith("/git/ref/heads/") and method == "GET":
+            return self.ref(unquote(route.removeprefix("/git/ref/heads/")))
+        if route.startswith("/git/commits/") and method == "GET":
+            sha = route.split("/")[-1]
+            assert re.fullmatch(r"[0-9a-f]{40}", sha)
+            proc = subprocess.run(
+                [GIT, "-C", self.remote, "cat-file", "-t", sha], capture_output=True, text=True
+            )
+            return (200, {"sha": sha}) if proc.stdout.strip() == "commit" else (404, {})
+        assert (method, route) == ("POST", "/git/refs")
+        ref, sha = body["ref"], body["sha"]
+        assert ref.startswith("refs/heads/") and re.fullmatch(r"[0-9a-f]{40}", sha)
+        subprocess.run([GIT, "-C", self.remote, "update-ref", ref, sha, "0" * 40], check=True)
+        if self.fault == "branch-response":
+            return 503, {"message": "lost reply after reference creation"}
+        return 201, self.ref(ref.removeprefix("refs/heads/"))[1]
+
+    def commit_ref(self, branch, treeish, parents, subject, committer="Contributor"):
+        git = [GIT, "-C", self.remote]
+        tree = subprocess.check_output([*git, "rev-parse", treeish + "^{tree}"], text=True).strip()
+        args = [
+            *git,
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            f"committer.name={committer}",
+            "-c",
+            "user.email=fixture@example.test",
+            "commit-tree",
+            tree,
+            "-m",
+            subject,
+        ]
+        for parent in parents:
+            args.extend(["-p", parent])
+        sha = subprocess.check_output(args, text=True).strip()
+        subprocess.run([*git, "update-ref", "refs/heads/" + branch, sha], check=True)
+        return sha
+
+    def merge_api(self, pr, body):
+        assert pr["state"] == "open" and not pr["draft"]
+        assert self.checks == "SUCCESS" and self.review == "APPROVED"
+        head, base = pr["head"], pr["base"]
+        current = self.ref_sha(head["ref"])
+        assert body["sha"] == current == head["sha"]
+        if self.fault == "stale-head":
+            head["sha"] = self.commit_ref(head["ref"], current, [current], "Concurrent head update")
+            return 409, {"message": "Head branch was modified"}
+        method = body["merge_method"]
+        assert method == {1: "squash", 2: "merge", 3: "rebase"}[pr["number"]], body
+        parents = [self.ref_sha(base["ref"])]
+        subject = pr["title"]
+        if method == "merge":
+            parents.append(current)
+        if method == "rebase":
+            # This fixture PR contains one commit based directly on main.
+            info = subprocess.check_output(
+                [GIT, "-C", self.remote, "show", "-s", "--format=%P%n%s", current], text=True
+            ).splitlines()
+            assert info[0] == parents[0]
+            subject = info[1]
+        sha = self.commit_ref(base["ref"], current, parents, subject, committer="GitHub fixture")
+        pr.update({"state": "closed", "merged": True, "merge_commit_sha": sha})
+        if self.fault == "merge-response":
+            return 503, {"message": "lost response after merge"}
+        return 200, {"merged": True, "sha": sha, "message": "Pull Request successfully merged"}
+
+    def pulls_api(self, method, route, body, query):
+        if route == "/pulls" and method == "GET":
+            if "head" not in query:
+                assert query == {"state": ["all"], "per_page": ["100"], "page": ["1"]}
+                return 200, list(reversed(self.pulls))
+            assert query["state"] == ["open"] and len(query["base"]) == len(query["head"]) == 1
+            p = self.pull
+            matches = (
+                p
+                and p["state"] == "open"
+                and query["base"][0] == p["base"]["ref"]
+                and query["head"][0] == self.owner + ":" + p["head"]["ref"]
+            )
+            return 200, [p] if matches else []
+        target = re.fullmatch(r"/pulls/(\d+)(/merge)?", route)
+        if target:
+            pr = next((p for p in self.pulls if p["number"] == int(target[1])), None)
+            if not pr:
+                return 404, {}
+            if target[2]:
+                assert method == "PUT"
+                return self.merge_api(pr, body)
+            assert method == "GET"
+            return 200, pr
+        assert (method, route) == ("POST", "/pulls")
+        assert not self.pull or self.pull["state"] == "closed"
+        number = len(self.pulls) + 1
+        pr = {
+            "number": number,
+            "node_id": f"PR{number}",
+            "merged": False,
+            "merge_commit_sha": None,
+            "title": body["title"],
+            "draft": body.get("draft", False),
+            "state": "open",
+            "body": body.get("body", ""),
+            "html_url": f"https://github.com/{self.slug}/pull/{number}",
+        }
+        for side in ["base", "head"]:
+            ref = body[side]
+            sha = self.ref_sha(ref)
+            assert sha, (side, ref)
+            pr[side] = {
+                "ref": ref,
+                "sha": sha,
+                "repo": {"full_name": self.slug},
+                "label": f"{self.owner}:{ref}",
+            }
+        assert pr["head"]["sha"] != pr["base"]["sha"]
+        self.pull = pr
+        self.pulls.append(pr)
+        if self.fault == "pr-response":
+            return 503, {"message": "lost reply after PR creation"}
+        return 201, pr
+
+    def pull_graphql(self, query, variables):
+        pr = self.pull
+        if query.startswith("mutation ReadyForReview"):
+            assert variables == {"id": pr["node_id"]} and pr["draft"]
+            pr["draft"] = False
+            if self.fault == "ready-response":
+                return 503, {"message": "lost reply after marking ready"}
+            return 200, {
+                "data": {
+                    "markPullRequestReadyForReview": {
+                        "pullRequest": {"id": pr["node_id"], "isDraft": pr["draft"]}
+                    }
+                }
+            }
+        assert query.startswith(("query PullStatus", "query MergeState"))
+        assert variables["owner"] == self.owner and variables["number"] == pr["number"]
+        assert variables["name"] == self.name
+        after = variables.get("after")
+        assert after in (None, "next-check")
+        sha = pr["head"]["sha"]
+        check = (
+            {"__typename": "StatusContext", "context": "lint", "state": "SUCCESS"}
+            if after
+            else {
+                "__typename": "CheckRun",
+                "name": "ci",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS",
+            }
+        )
+        contexts = {
+            "nodes": [check],
+            "pageInfo": {"hasNextPage": not after, "endCursor": "next-check"},
+        }
+        commit = {"oid": sha, "statusCheckRollup": {"state": self.checks, "contexts": contexts}}
+        info = {
+            "number": pr["number"],
+            "title": pr["title"],
+            "state": "OPEN",
+            "isDraft": pr["draft"],
+            "id": pr["node_id"],
+            "url": pr["html_url"],
+            "reviewDecision": self.review,
+            "mergeable": "MERGEABLE",
+            "mergeStateStatus": "CLEAN",
+            "mergeQueue": self.queue,
+            "baseRefName": pr["base"]["ref"],
+            "headRefName": pr["head"]["ref"],
+            "headRefOid": sha,
+            "commits": {"nodes": [{"commit": commit}]},
+        }
+        return 200, {"data": {"repository": {"nameWithOwner": self.slug, "pullRequest": info}}}
+
+    def graphql(self, data):
+        query, variables = data["query"], data["variables"]
+        if self.fault == "graphql":
+            return 200, {"errors": [{"message": "controlled GraphQL permission failure"}]}
+        if query.startswith(("mutation ReadyForReview", "query PullStatus", "query MergeState")):
+            return self.pull_graphql(query, variables)
+        if query.startswith("query Projects"):
+            kind = "organization" if self.owner == ORG else "user"
+            assert f"owner: {kind}(login:" in query and variables["login"] == self.owner
+            after = variables["after"]
+            # The matching board, when present, lives on the second page.
+            assert after in (None, "next")
+            nodes = [self.board] if self.board and after else []
+            page = {"nodes": nodes, "pageInfo": {"endCursor": "next", "hasNextPage": not after}}
+            return 200, {"data": {"owner": {"id": "O1", "login": self.owner, "projectsV2": page}}}
+        if query.startswith("mutation CreateBoard"):
+            assert self.board is None and variables == {"owner": "O1", "title": self.name}
+            self.board = {"title": self.name, "number": 22, "id": "P22"}
+            if self.fault == "project-create":
+                return 503, {"message": "response lost after board creation"}
+            return 200, {"data": {"createProjectV2": {"projectV2": self.board}}}
+        if query.startswith("query ProjectByNumber"):
+            kind = "organization" if self.owner == ORG else "user"
+            assert f"owner: {kind}(login:" in query
+            assert variables == {"login": self.owner, "number": 22}
+            return 200, {
+                "data": {"owner": {"id": "O1", "login": self.owner, "projectV2": self.board}}
+            }
+        if query.startswith("query LinkedRepositories"):
+            assert variables["project"] == self.board["id"]
+            after = variables["after"]
+            assert after in (None, "more-repos")
+            nodes = [{"id": self.repo["node_id"]}] if self.linked and after else []
+            page = {
+                "nodes": nodes,
+                "pageInfo": {"hasNextPage": not after, "endCursor": "more-repos"},
+            }
+            return 200, {"data": {"node": {"id": self.board["id"], "repositories": page}}}
+        assert query.startswith("mutation LinkBoard") and not self.linked
+        self.linked = True
+        assert variables == {"project": self.board["id"], "repository": self.repo["node_id"]}
+        if self.fault == "project-link":
+            return 503, {"message": "response lost after linking repository"}
+        return 200, {"data": {"linkProjectV2ToRepository": {"repository": {"id": "R1"}}}}
+
+    def api(self, method, path, body, query):
+        if path == "/user" and method == "GET":
+            return 200, {"login": USER, "type": "User"}
+        if path == f"/users/{ORG}" and method == "GET":
+            return 200, {"login": ORG, "type": "Organization"}
+        if path == "/graphql" and method == "POST":
+            return self.graphql(body)
+        if self.name == "unnamed-bootstrap" and path.startswith(f"/repos/{self.owner}/"):
+            assert method == "GET"
+            self.name = path.split("/")[-1]
+            assert re.fullmatch(r"[a-z]+-[a-z]+", self.name)
+            self.slug = f"{self.owner}/{self.name}"
+            self.remote = self.root / (self.slug + ".git")
+        prefix = "/repos/" + self.slug
+        if self.name == "random-names" and path.startswith(f"/repos/{self.owner}/"):
+            assert method == "GET"
+            candidate = path.split("/")[-1]
+            assert re.fullmatch(r"[a-z]+-[a-z]+", candidate)
+            self.candidates.append(candidate)
+            if self.fault == "random-denied":
+                return 403, {"message": "lookup denied"}
+            if candidate == self.candidates[0]:
+                return 200, {
+                    "id": 1000,
+                    "node_id": "taken",
+                    "full_name": f"{self.owner}/{candidate}",
+                    "owner": self.account,
+                    "private": False,
+                    "description": "already exists",
+                }
+            return 404, {}
+        if path == prefix and method == "GET":
+            if self.fault == "forbidden":
+                return 403, {"message": "lookup denied"}
+            return (200, self.repo) if self.repo else (404, {"message": "Not Found"})
+        creation = f"/orgs/{ORG}/repos" if self.owner == ORG else "/user/repos"
+        if path == creation and method == "POST":
+            assert self.repo is None and body["name"] == self.name and body["auto_init"] is False
+            self.repo = {
+                "id": 1001,
+                "node_id": "R1",
+                "full_name": self.slug,
+                "owner": self.account,
+                "default_branch": "main",
+                **body,
+            }
+            subprocess.run(
+                [GIT, "init", "-q", "--bare", "--initial-branch=main", self.remote], check=True
+            )
+            subprocess.run(
+                [GIT, "-C", self.remote, "config", "http.receivepack", "true"], check=True
+            )
+            if self.fault == "create":
+                return 503, {"message": "response lost after repository creation"}
+            return 201, self.repo
+        assert self.repo and path.startswith(prefix)
+        route = path.removeprefix(prefix)
+        if route.startswith("/git/"):
+            return self.branch_api(method, route, body)
+        if route.startswith("/pulls"):
+            return self.pulls_api(method, route, body, query)
+        if route == "/branches/main/protection":
+            if method == "GET":
+                return (200, self.classic) if self.classic else (404, {})
+            assert method == "PUT"
+            self.classic = {k: {"enabled": v} if type(v) is bool else v for k, v in body.items()}
+            return 200, self.classic
+        if route == "" and method == "PATCH":
+            self.repo.update(body)
+            if self.fault == "merge-settings":
+                self.repo["allow_rebase_merge"] = True
+            if self.fault == "protection":
+                self.repo["security_and_analysis"] = {}
+            return 200, self.repo
+        if route == "/actions/permissions":
+            if method == "PUT":
+                if self.fault != "actions":
+                    self.actions = body["enabled"]
+                return 204, None
+            assert method == "GET"
+            return 200, {"enabled": self.actions}
+        if route.startswith("/labels/") and method == "GET":
+            label = self.labels.get(route.split("/")[-1])
+            return (200, label) if label else (404, {})
+        if route.startswith("/labels") and method in {"PATCH", "POST"}:
+            self.labels[body["name"]] = body
+            return 200, body
+        if route == "/rules/branches/main" and method == "GET":
+            assert query == {"per_page": ["100"], "page": ["1"]}
+            active = [
+                {
+                    **rule,
+                    "ruleset_id": r["id"],
+                    "ruleset_source_type": "Repository",
+                    "ruleset_source": self.slug,
+                }
+                for r in self.rules.values()
+                if r["enforcement"] == "active"
+                and "~DEFAULT_BRANCH" in r["conditions"]["ref_name"]["include"]
+                for rule in r["rules"]
+            ]
+            return 200, active + self.inherited_rules
+        if route == "/rulesets" and method == "GET":
+            return 200, list(self.rules.values())
+        if route.startswith("/rulesets/") and method == "GET":
+            return 200, self.rules[int(route.split("/")[-1])]
+        if route.startswith("/rulesets") and method in {"POST", "PUT"}:
+            rid = len(self.rules) + 1 if method == "POST" else int(route.split("/")[-1])
+            self.rules[rid] = {**body, "id": rid}
+            if self.fault == "ruleset-readback" and body["name"] == "restrict-branch-creation":
+                # Simulate a successful write followed by an incomplete persisted policy.
+                self.rules[rid] = {**self.rules[rid], "rules": []}
+            return (201 if method == "POST" else 200), {**body, "id": rid}
+        assert method == "PUT" and route in {
+            "/vulnerability-alerts",
+            "/automated-security-fixes",
+            "/private-vulnerability-reporting",
+            "/subscription",
+        }, (method, path)
+        return 204, None
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *_args):
+        pass
+
+    def do_CONNECT(self):
+        assert self.path in {"api.github.com:443", "github.com:443"}
+        self.send_response_only(200)
+        self.end_headers()
+        with self.server.tls.wrap_socket(self.connection, server_side=True) as conn:
+            self.connection = conn
+            self.rfile = conn.makefile("rb")
+            self.wfile = conn.makefile("wb", buffering=0)
+            self.handle_one_request()
+
+    def dispatch(self):
+        service = self.server.github
+        parsed = urlsplit(self.path)
+        data = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        if self.headers["Host"] == "api.github.com":
+            assert self.headers["Authorization"] == "Bearer " + TOKEN
+            assert self.headers["X-GitHub-Api-Version"] == "2022-11-28"
+            body = json.loads(data) if data else None
+            status, value = service.api(self.command, parsed.path, body, parse_qs(parsed.query))
+            op = {"method": self.command, "path": self.path, "status": status}
+            if parsed.path.endswith("/merge") and self.command == "PUT":
+                op["sha"] = body["sha"]
+                op["merge_method"] = body["merge_method"]
+            if parsed.path == "/graphql":
+                op["graphql"] = body["query"].split("(", 1)[0]
+                if "after" in body["variables"]:
+                    op["after"] = body["variables"]["after"]
+            service.operations.append(op)
+            self.respond(status, json.dumps(value).encode() if value is not None else b"")
+        else:
+            assert self.headers["Host"] == "github.com"
+            assert parsed.path.startswith("/" + service.slug + ".git/")
+            auth = base64.b64encode(("x-access-token:" + TOKEN).encode()).decode()
+            assert self.headers["Authorization"] == "Basic " + auth
+            if service.fault == "lookup" and parsed.query == "service=git-upload-pack":
+                service.operations.append(
+                    {"method": self.command, "path": self.path, "status": 503}
+                )
+                self.respond(503, b"transport unavailable")
+                return
+            if parsed.path.endswith("/git-receive-pack"):
+                if service.repo["private"]:
+                    assert service.actions is False
+                else:
+                    assert service.repo["security_and_analysis"][
+                        "secret_scanning_push_protection"
+                    ] == {"status": "enabled"}
+            env = {
+                "PATH": os.defpath,
+                "GIT_PROJECT_ROOT": str(service.root),
+                "GIT_HTTP_EXPORT_ALL": "1",
+                "PATH_INFO": parsed.path,
+                "REQUEST_METHOD": self.command,
+                "QUERY_STRING": parsed.query,
+                "CONTENT_TYPE": self.headers.get("Content-Type", ""),
+                "CONTENT_LENGTH": str(len(data)),
+                "REMOTE_USER": USER,
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_CONFIG_GLOBAL": os.devnull,
+            }
+            result = subprocess.run(
+                [GIT, "http-backend"], input=data, env=env, capture_output=True, check=True
+            )
+            headers, content = result.stdout.split(b"\r\n\r\n", 1)
+            fields = dict(h.decode().split(": ", 1) for h in headers.split(b"\r\n"))
+            status = int(fields.get("Status", "200").split()[0])
+            service.operations.append({"method": self.command, "path": self.path, "status": status})
+            self.respond(status, content, fields["Content-Type"])
+
+    do_GET = do_POST = do_PUT = do_PATCH = dispatch
+
+    def respond(self, status, data, content_type="application/json"):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
+class FixtureServer(ThreadingHTTPServer):
+    def handle_error(self, _request, _address):
+        import traceback
+
+        self.errors.append(traceback.format_exc())
+
+
+def call(binary, server, env, args, code=0):
+    service = server.github
+    start = len(service.operations)
+    result = subprocess.run([binary, *args], capture_output=True, text=True, env=env, timeout=45)
+    output = result.stdout + result.stderr
+    assert not server.errors, server.errors
+    assert result.returncode == code, (args, code, result.returncode, output)
+    assert TOKEN not in output
+    service.invocations.append(
+        {"arguments": list(args), "exit_code": code, "operations": service.operations[start:]}
+    )
+    return output
+
+
+def scenario(binary, server, root, env, fault=None, org=False, private=False):
+    name = "sample-" + (fault or "success")
+    service = server.github = GitHub(root / "remotes", name, org)
+    service.fault = fault
+    dest = root / "local" / name
+    args = [name, "shell"]
+    if org:
+        args += ["--owner", ORG]
+    if private:
+        args += ["--private"]
+    bootstrap_args = list(args)
+    if fault in {"create", "lookup"}:
+        service.board = {"id": "P22", "number": 22, "title": "Shared Roadmap"}
+        args += ["--project", "number:22" if org and private else "title:Shared Roadmap"]
+    if fault == "create":
+        args += ["--commit-message", "Initialize shared shell project"]
+    if fault == "project-missing":
+        args += ["--project", "title:Missing board"]
+
+    def invoke(code):
+        return call(binary, server, env, args, code)
+
+    if fault in {"forbidden", "graphql", "project-missing"}:
+        invoke(1)
+        assert not dest.exists() and service.repo is None
+        assert service.last_call_read_only()
+        service.outcomes.update(
+            {"local_checkout_created": False, "remote_repository_created": False}
+        )
+        return
+    if fault in {"protection", "actions", "create", "project-create", "project-link"}:
+        failed = invoke(1 if fault == "create" else 2)
+        assert f"https://github.com/{service.slug}" in failed and str(dest) in failed
+        if fault not in {"project-create", "project-link"}:
+            assert not (service.remote / "refs/heads/main").exists()
+        service.fault = None
+        args = list(bootstrap_args)
+    invoke(0)
+    marker_file = dest / ".git/makeghrepo.json"
+    marker = json.loads(marker_file.read_text())
+    assert (marker["owner"], marker["name"], marker["repository_id"]) == (service.owner, name, 1001)
+    assert TOKEN not in (dest / ".git/config").read_text() + marker_file.read_text()
+    assert service.linked
+    if fault in {"create", "lookup"}:
+        assert service.board["title"] == "Shared Roadmap"
+        assert not any(op.get("graphql") == "mutation CreateBoard" for op in service.operations)
+    assert service.repo["description"] == name and marker["project_id"] == "P22"
+    assert set(service.labels) == {"epic", "task"}
+    assert bool(service.rules) != private and service.actions != private
+    if not private:
+        gate = next(r for r in service.rules.values() if r["name"] == "require-pr-and-ci")
+        assert gate["bypass_actors"] == (
+            [] if org else [{"actor_id": 123, "actor_type": "User", "bypass_mode": "always"}]
+        )
+    sha = (service.remote / "refs/heads/main").read_text().strip()
+    assert sha == marker["bootstrap_commit"] and marker["main_published"]
+    subject = subprocess.check_output(
+        [GIT, "-C", service.remote, "log", "-1", "--format=%s", sha], text=True
+    ).strip()
+    assert subject == ("Initialize shared shell project" if fault == "create" else "setup")
+    service.outcomes["initial_commit_subject"] = subject
+    greeting = subprocess.check_output(["bash", dest / "scripts/hello.sh"], text=True)
+    assert greeting.strip() == f"Hello from {name}!"
+    service.outcomes.update(
+        {
+            "bootstrap_commit": sha,
+            "repository_id": marker["repository_id"],
+            "visibility": "private" if private else "public",
+            "starter_output": greeting.strip(),
+            "actions_enabled": service.actions,
+            "rulesets": sorted(r["name"] for r in service.rules.values()),
+            "project_id": marker["project_id"],
+            "project_linked": service.linked,
+            "labels": sorted(service.labels),
+        }
+    )
+    if fault == "lookup":
+        service.board["title"] = "Renamed Roadmap"
+    args = list(bootstrap_args)
+    # Exercise the legacy marker, a missing origin with a bound ID, and a settings-only
+    # rerun with later unpublished work. None may cause that work to be pushed.
+    if fault is None and not org:
+        for key in ("repository_id", "bootstrap_commit", "creation_nonce", "project_id", "license"):
+            marker.pop(key)
+        marker_file.write_text(json.dumps(marker))
+    else:
+        subprocess.run([GIT, "-C", dest, "remote", "remove", "origin"], env=env, check=True)
+    subprocess.run(
+        [GIT, "-C", dest, "commit", "-q", "--allow-empty", "-m", "later"], env=env, check=True
+    )
+    if fault == "lookup":
+        invoke(1)
+        assert service.last_call_read_only()
+        service.fault = None
+    invoke(0)
+    assert not any(
+        op["path"].endswith("/git-receive-pack") for op in service.invocations[-1]["operations"]
+    )
+    assert (service.remote / "refs/heads/main").read_text().strip() == sha
+    service.outcomes["settings_resume_retained_main"] = sha
+    if fault == "lookup":
+        assert service.board["id"] == marker["project_id"] and service.linked
+        service.outcomes["linked_project_after_rename"] = service.board.copy()
+    if fault is None:
+        # A deleted/recreated repository can have the same login, slug and origin.
+        service.repo["id"] += 1
+        assert "recorded repository ID" in invoke(1)
+        assert service.last_call_read_only()
+        service.repo["id"] -= 1
+        (service.remote / "refs/heads/main").unlink()
+        assert "previously published main is missing" in invoke(1)
+        assert not (service.remote / "refs/heads/main").exists()
+    if fault == "actions":
+        service.repo["private"] = False
+        assert "project was created private" in invoke(1)
+        assert service.last_call_read_only()
+
+
+def unnamed_bootstrap(binary, server, root, env):
+    service = server.github = GitHub(root / "remotes", "unnamed-bootstrap", False)
+    gh_bin = root / "existing-gh-login"
+    gh_bin.mkdir()
+    helper = gh_bin / "gh"
+    log = gh_bin / "invocations"
+    helper.write_text(
+        '#!/bin/sh\n[ "$*" = "auth token --hostname github.com" ] || exit 1\n'
+        'echo "$*" >> "$FIXTURE_GH_LOG"\nprintf "%s\\n" "$FIXTURE_GH_TOKEN"\n'
+    )
+    helper.chmod(0o700)
+    gh_env = {k: v for k, v in env.items() if k not in {"GH_TOKEN", "GITHUB_TOKEN"}}
+    gh_env.update(
+        {"PATH": f"{gh_bin}:{env['PATH']}", "FIXTURE_GH_LOG": str(log), "FIXTURE_GH_TOKEN": TOKEN}
+    )
+    call(binary, server, gh_env, [])
+    assert log.read_text().splitlines() == ["auth token --hostname github.com"]
+    dest = root / "local" / service.name
+    marker = json.loads((dest / ".git/makeghrepo.json").read_text())
+    assert service.repo["full_name"] == f"{USER}/{service.name}"
+    assert marker["main_published"] and service.ref_sha("main") == marker["bootstrap_commit"]
+    assert service.linked and marker["project_id"] == service.board["id"]
+    assert TOKEN not in (dest / ".git/config").read_text()
+    service.outcomes.update(
+        {
+            "auth": "fixture gh login",
+            "generated_repository": service.slug,
+            "bootstrap_commit": marker["bootstrap_commit"],
+            "project_id": marker["project_id"],
+        }
+    )
+
+
+def random_names(binary, server, root, env):
+    service = server.github = GitHub(root / "remotes", "random-names", True)
+    offline_env = {k: v for k, v in env.items() if k != "GH_TOKEN"}
+    candidate = call(binary, server, offline_env, ["--random-name"]).strip()
+    assert re.fullmatch(r"[a-z]+-[a-z]+", candidate) and not service.operations
+    args = ["--random-name", "--available", "--owner", service.owner]
+    available = call(binary, server, env, args).strip()
+    assert len(service.candidates) >= 2 and service.candidates[0] != available
+    assert service.candidates[-1] == available
+    before = len(service.candidates)
+    service.fault = "random-denied"
+    call(binary, server, env, args, 1)
+    assert len(service.candidates) == before + 1
+    assert all(op["method"] == "GET" for op in service.operations)
+    service.outcomes.update(
+        {
+            "offline_name": candidate,
+            "occupied": service.candidates[0],
+            "available": available,
+            "lookup_denial_aborted": True,
+        }
+    )
+
+
+def policy(binary, server, root, env):
+    service = server.github = GitHub(root / "remotes", "sample-policy", True)
+    args = [service.name, "shell", "--owner", service.owner]
+    dest = root / "local" / service.name
+    options = [
+        "--project",
+        "none",
+        "--merge-methods",
+        "merge,squash",
+        "--merge-commit-title",
+        "pr-title",
+        "--merge-commit-message",
+        "blank",
+        "--squash-commit-title",
+        "commit-or-pr-title",
+        "--squash-commit-message",
+        "commit-messages",
+        "--required-approvals",
+        "2",
+        "--require-signed-commits",
+        "--classic-branch-protection",
+        "--restrict-branch-creation",
+        "release/*",
+        "--restrict-branch-creation",
+        "staging",
+    ]
+    service.fault = "merge-settings"
+    call(binary, server, env, args + options, 2)
+    assert not service.ref_sha("main") and not service.rules
+    assert set(service.labels) == {"epic", "task"}
+    service.fault = "ruleset-readback"
+    call(binary, server, env, args, 2)
+    assert service.ref_sha("main")
+    service.fault = None
+    call(binary, server, env, args)
+
+    expected_merge = {
+        "allow_merge_commit": True,
+        "allow_squash_merge": True,
+        "allow_rebase_merge": False,
+        "merge_commit_title": "PR_TITLE",
+        "merge_commit_message": "BLANK",
+        "squash_merge_commit_title": "COMMIT_OR_PR_TITLE",
+        "squash_merge_commit_message": "COMMIT_MESSAGES",
+    }
+    assert {k: service.repo[k] for k in expected_merge} == expected_merge
+    rules = {r["name"]: r for r in service.rules.values()}
+    assert set(rules) == {"require-pr-and-ci", "protect-main", "restrict-branch-creation"}
+    creation = rules["restrict-branch-creation"]
+    assert creation["target"] == "branch" and creation["enforcement"] == "active"
+    assert creation["bypass_actors"] == [] and creation["rules"] == [{"type": "creation"}]
+    assert set(creation["conditions"]["ref_name"]["include"]) == {
+        "refs/heads/release/*",
+        "refs/heads/staging",
+    }
+    assert creation["conditions"]["ref_name"]["exclude"] == []
+    assert {r["type"] for r in rules["protect-main"]["rules"]} >= {
+        "required_signatures",
+        "non_fast_forward",
+        "deletion",
+    }
+    gate = next(
+        r["parameters"] for r in rules["require-pr-and-ci"]["rules"] if r["type"] == "pull_request"
+    )
+    assert gate["required_approving_review_count"] == 2
+    enabled = {
+        method
+        for key, method in [
+            ("allow_merge_commit", "merge"),
+            ("allow_squash_merge", "squash"),
+            ("allow_rebase_merge", "rebase"),
+        ]
+        if service.repo[key]
+    }
+    effective_methods = sorted(enabled.intersection(gate["allowed_merge_methods"]))
+    assert effective_methods == ["merge", "squash"]
+    classic = service.classic
+    assert classic["required_pull_request_reviews"]["required_approving_review_count"] == 2
+    assert classic["enforce_admins"]["enabled"] and classic["required_status_checks"]["strict"]
+    assert {"context": "ci", "app_id": 15368} in classic["required_status_checks"]["checks"]
+    assert not any(op["path"] == "/graphql" for op in service.operations)
+    assert json.loads((dest / ".git/makeghrepo.json").read_text()).get("project_id") is None
+
+    # A normal settings-only resume preserves a maintainer's later GitHub merge preferences.
+    service.repo["merge_commit_message"] = "PR_BODY"
+    call(binary, server, env, args)
+    assert service.repo["merge_commit_message"] == "PR_BODY"
+    # The maintainer narrows the PR gate. An incompatible method must fail before
+    # PATCH and the next explicit, compatible choice must clear the pending request.
+    gate["allowed_merge_methods"] = ["merge", "squash"]
+    service.inherited_rules = [
+        {
+            "type": "required_linear_history",
+            "ruleset_id": 99,
+            "ruleset_source_type": "Organization",
+            "ruleset_source": ORG,
+        }
+    ]
+    call(binary, server, env, [*args, "--merge-methods", "merge,rebase"], 2)
+    denied = service.invocations[-1]["operations"]
+    assert not any(
+        op["method"] == "PATCH" and op["path"] == "/repos/" + service.slug for op in denied
+    )
+    assert service.repo["allow_squash_merge"] and not service.repo["allow_rebase_merge"]
+    call(binary, server, env, [*args, "--merge-methods", "squash"])
+    assert service.repo["allow_squash_merge"] and not service.repo["allow_merge_commit"]
+    assert gate["allowed_merge_methods"] == ["merge", "squash"]
+    service.outcomes.update(
+        {
+            "initial_merge_preferences": expected_merge,
+            "effective_merge_methods": effective_methods,
+            "preserved_merge_message": service.repo["merge_commit_message"],
+            "creation_ruleset": creation,
+            "inherited_linear_history_and_pr_gate_recovery": "squash",
+            "required_approvals": 2,
+            "classic": classic,
+            "required_signatures": True,
+            "projects_requests": 0,
+            "bootstrap_commit": service.ref_sha("main"),
+        }
+    )
+
+
+def workflows(binary, server, root, env):
+    service = server.github = GitHub(root / "remotes", "sample-workflow", False)
+    call(binary, server, env, [service.name, "shell", "--private", "--project", "none"])
+    dest = root / "local" / service.name
+    base = service.ref_sha("main")
+    branch = "feature/topic"
+    create = ["github", "branch", "create", service.slug, branch, "--from", "main"]
+    service.fault = "branch-response"
+    call(binary, server, env, create, 1)
+    assert service.ref_sha(branch) == base
+    service.fault = None
+    call(binary, server, env, create)
+    # The contributor now prepares an actual change on the new branch.
+    (dest / "feature.txt").write_text("feature under review\n")
+    for git_args in (
+        ["add", "feature.txt"],
+        ["commit", "-qm", "Implement feature"],
+        ["push", str(service.remote), f"HEAD:refs/heads/{branch}"],
+    ):
+        subprocess.run([GIT, "-C", dest, *git_args], capture_output=True, env=env, check=True)
+    head = service.ref_sha(branch)
+    assert head != base
+    call(binary, server, env, create, 1)
+    assert service.ref_sha(branch) == head
+    call(
+        binary,
+        server,
+        env,
+        ["github", "branch", "create", service.slug, "backup", "--from-commit", head],
+    )
+    assert service.ref_sha("backup") == head
+
+    open_pr = [
+        "github",
+        "pr",
+        "open",
+        service.slug,
+        "--head",
+        branch,
+        "--title",
+        "Feature",
+        "--draft",
+        "--body",
+        "Ready for a first look",
+    ]
+    service.fault = "pr-response"
+    call(binary, server, env, open_pr, 1)
+    assert service.pull["draft"] and service.pull["body"] == "Ready for a first look"
+    service.fault = None
+    call(binary, server, env, open_pr)
+    listing = call(binary, server, env, ["pr", "list", service.slug, "--state", "all"])
+    assert "#1 [draft] Feature" in listing
+    merge = ["pr", "merge", service.slug, "1", "--method", "squash"]
+    call(binary, server, env, merge, 1)
+    assert service.last_call_read_only()
+    ready = ["github", "pr", "ready", service.slug, "1"]
+    service.fault = "ready-response"
+    call(binary, server, env, ready, 1)
+    service.fault = None
+    call(binary, server, env, ready)
+    assert not service.pull["draft"]
+    status = call(binary, server, env, ["github", "pr", "status", service.slug, "1"])
+    assert "ci" in status and "lint" in status and "REVIEW_REQUIRED" in status
+    ops = service.operations
+    assert sum(op["method"] == "POST" and op["path"].endswith("/git/refs") for op in ops) == 2
+    assert sum(op["method"] == "POST" and op["path"].endswith("/pulls") for op in ops) == 1
+    assert sum(op.get("graphql") == "mutation ReadyForReview" for op in ops) == 1
+    assert service.ref_sha("main") == base
+    call(binary, server, env, merge, 1)
+    assert service.last_call_read_only()
+    service.review = "APPROVED"
+    for state in ("PENDING", "FAILURE"):
+        service.checks = state
+        call(binary, server, env, merge, 1)
+        assert service.last_call_read_only()
+    service.checks = "SUCCESS"
+    service.queue = {"id": "MQ1"}
+    call(binary, server, env, merge, 1)
+    assert service.last_call_read_only()
+    service.queue = None
+    service.fault = "stale-head"
+    call(binary, server, env, merge, 1)
+    assert service.pull["state"] == "open" and service.ref_sha("main") == base
+    new_head = service.ref_sha(branch)
+    assert new_head != head
+    service.fault = None
+    call(binary, server, env, merge)
+    squash = service.ref_sha("main")
+    assert squash != base and squash == service.pull["merge_commit_sha"]
+    call(binary, server, env, merge)
+    assert service.last_call_read_only() and service.ref_sha("main") == squash
+
+    # A second contributor proposes reverting the feature. Exercise the response-lost
+    # path with a two-parent merge and confirm a retry only reads the merged PR.
+    followup = service.commit_ref("followup", base, [squash], "Revert feature")
+    call(
+        binary,
+        server,
+        env,
+        ["pr", "open", service.slug, "--head", "followup", "--title", "Revert feature"],
+    )
+    second = ["pr", "merge", service.slug, "2", "--method", "merge"]
+    service.fault = "merge-response"
+    call(binary, server, env, second, 1)
+    merged = service.ref_sha("main")
+    assert merged == service.pull["merge_commit_sha"]
+    service.fault = None
+    call(binary, server, env, second)
+    assert service.last_call_read_only() and service.ref_sha("main") == merged
+    parents = (
+        subprocess.check_output(
+            [GIT, "-C", service.remote, "show", "-s", "--format=%P", merged], text=True
+        )
+        .strip()
+        .split()
+    )
+    assert parents == [squash, followup]
+    final_head = service.commit_ref("restore", new_head, [merged], "Restore reviewed feature")
+    call(
+        binary, server, env, ["pr", "open", service.slug, "--head", "restore", "--title", "Restore"]
+    )
+    call(binary, server, env, ["pr", "merge", service.slug, "3", "--method", "rebase"])
+    rebased = service.ref_sha("main")
+    assert rebased != final_head and rebased == service.pull["merge_commit_sha"]
+    message = subprocess.check_output(
+        [GIT, "-C", service.remote, "show", "-s", "--format=%P%n%s", rebased], text=True
+    ).splitlines()
+    assert message == [merged, "Restore reviewed feature"]
+    service.outcomes.update(
+        {
+            "initial_main": base,
+            "final_main": rebased,
+            "branches": {
+                branch: new_head,
+                "backup": head,
+                "followup": followup,
+                "restore": final_head,
+            },
+            "merges": [
+                {"method": "squash", "pr": 1, "head": new_head, "sha": squash},
+                {"method": "merge", "pr": 2, "head": followup, "sha": merged, "parents": parents},
+                {
+                    "method": "rebase",
+                    "pr": 3,
+                    "head": final_head,
+                    "sha": rebased,
+                    "parents": [merged],
+                },
+            ],
+            "status_output": status.strip(),
+            "list_output": listing.strip(),
+        }
+    )
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument(
+        "--evidence",
+        type=Path,
+        help="write a JSON report of commands, API operations and checked outcomes",
+    )
+    options = parser.parse_args()
+    binary = options.binary.resolve(strict=True)
+    with binary.open("rb") as stream:
+        checksum = hashlib.sha256()
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            checksum.update(block)
+    report = {
+        "binary": {
+            "sha256": checksum.hexdigest(),
+            "version": subprocess.check_output([binary, "--version"], text=True).strip(),
+        },
+        "local_language_checks": "skipped; generated shell starter run separately",
+        "fixture": "loopback HTTPS GitHub API and disposable bare Git repositories",
+        "scenarios": {},
+    }
+
+    def record(name, service):
+        report["scenarios"][name] = {"commands": service.invocations, "outcomes": service.outcomes}
+        print(f"passed {name}", flush=True)
+
+    with tempfile.TemporaryDirectory(prefix="makeghrepo-native-") as tmp:
+        root = Path(tmp)
+        with FixtureServer(("127.0.0.1", 0), Handler) as server:
+            server.tls = certificates(root)
+            server.errors = []
+            worker = threading.Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            proxy = f"http://127.0.0.1:{server.server_port}"
+            # A closed PATH catches accidental dependencies on gh, Python or language tools.
+            tools = root / "bin"
+            tools.mkdir()
+            (tools / "git").symlink_to(GIT)
+            env = {
+                "PATH": str(tools),
+                "HOME": tmp,
+                "MAKEGHREPO_DIR": str(root / "local"),
+                "MAKEGHREPO_SKIP_LOCAL_CHECKS": "1",
+                "GH_TOKEN": TOKEN,
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_CONFIG_GLOBAL": os.devnull,
+                "GIT_TERMINAL_PROMPT": "0",
+                "GIT_SSL_CAINFO": str(root / "ca.pem"),
+                "SSL_CERT_FILE": str(root / "ca.pem"),
+                "https_proxy": proxy,
+                "HTTPS_PROXY": proxy,
+                "no_proxy": "",
+                "NO_PROXY": "",
+                "LC_ALL": "C",
+            }
+            try:
+                for fault, org, private in [
+                    (None, False, False),
+                    ("create", True, True),
+                    ("actions", False, True),
+                    ("protection", True, False),
+                    ("lookup", True, False),
+                    ("forbidden", False, False),
+                    ("graphql", True, False),
+                    ("project-create", False, False),
+                    ("project-link", True, False),
+                    ("project-missing", False, False),
+                ]:
+                    scenario(binary, server, root, env, fault, org, private)
+                    record(fault or "bootstrap and legacy resume", server.github)
+                for name, run in (
+                    ("zero-argument bootstrap with gh login", unnamed_bootstrap),
+                    ("random name availability", random_names),
+                    ("policy options and recovery", policy),
+                    ("branch and PR lifecycle", workflows),
+                ):
+                    run(binary, server, root, env)
+                    record(name, server.github)
+            finally:
+                server.shutdown()
+                worker.join()
+    if options.evidence:
+        encoded = json.dumps(report, indent=2) + "\n"
+        assert TOKEN not in encoded
+        options.evidence.write_text(encoded)
+
+
+if __name__ == "__main__":
+    main()
