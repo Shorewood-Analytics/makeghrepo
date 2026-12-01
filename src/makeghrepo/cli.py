@@ -1,4 +1,21 @@
-"""makeghrepo [NAME] [LANGUAGE]... [--private]"""
+"""Create or resume a project with one policy from parsing through publication.
+
+The CLI is the junction between local project generation and GitHub enforcement.
+With no options, both policy bools are False: templates describe required PRs/CI
+and configuration builds both rules. With --no-ci, only the check requirement is
+omitted; the generated workflows and the PR/review-thread requirement remain.
+With --no-pr, direct pushes are permitted but still need CI unless --no-ci is
+also selected. Keeping these choices independent avoids contradictory promises.
+
+Offline rendering passes the choices straight to the shared template and stops.
+Creation passes them to that same renderer, then records them before local checks
+can fail. Resume restores the original marker choices before any mutation; it
+never rewrites generated text or treats an omitted flag as a change of policy.
+Finally, GitHub configuration applies the effective choices to new rules while
+refusing to weaken stricter live policy. That last refusal matters: the marker is
+our retry record, not authority to undo a repository owner's later decisions.
+Rust follows this same flow, with shared templates and offline parity tests.
+"""
 
 from __future__ import annotations
 
@@ -164,6 +181,8 @@ def _dry_run(
     owner: str | None,
     merge_methods: tuple[str, ...] | None,
     release_assets: bool,
+    no_ci: bool,
+    no_pr: bool,
     render_only: tuple[str | None, ...],
 ) -> None:
     """Print the bootstrap plan without writing files, running commands or using the network.
@@ -188,6 +207,8 @@ def _dry_run(
         raise fail(str(exc)) from exc
     base_dir = config.base_dir(saved)
     want_private = private if private is not None else saved.private
+    if want_private and (no_ci or no_pr):
+        raise fail("--no-ci and --no-pr only apply to public repositories")
     if raw_name is None:
         name = "random, chosen at creation"
         dest = config.project_dir(base_dir, saved.layout, plan_owner, "<random name>", want_private)
@@ -209,6 +230,8 @@ def _dry_run(
     typer.echo(f"Destination already exists: {resume_note}")
     source = "requested" if private is not None else "saved default"
     typer.echo(f"Visibility {source}: {'private' if want_private else 'public'}")
+    if not want_private:
+        typer.echo(f"Required pull request: {not no_pr}; required CI: {not no_ci}")
     typer.echo(f"Layout: {saved.layout or config.DEFAULT_LAYOUT} under {base_dir}")
     if owner is None and os.environ.get("MAKEGHREPO_OWNER"):
         owner_text = f"{os.environ['MAKEGHREPO_OWNER']} (from $MAKEGHREPO_OWNER)"
@@ -235,6 +258,29 @@ def _dry_run(
     )
 
 
+def _resume_policy(marker: dict, no_ci: bool, no_pr: bool) -> tuple[bool, bool]:
+    """Restore immutable creation choices; flags never migrate a live policy.
+
+    A bool option's False default means "no opt-out requested on this invocation",
+    not "undo the stored opt-out". Consequently a plain resume restores True from
+    the marker, while an explicit True against a recorded False is a conflict.
+    Missing fields come from older releases and must retain enforcement. Reject
+    nulls, numbers and strings rather than letting truthiness loosen that default.
+    Python and Rust intentionally implement this same two-field state machine.
+    """
+    recorded = []
+    for key, requested in (("no_ci", no_ci), ("no_pr", no_pr)):
+        value = marker.get(key, False)
+        if not isinstance(value, bool):
+            raise ValueError("invalid recorded creation policy; review the resume marker")
+        if requested and not value:
+            raise ValueError(
+                f"a resume never changes creation policy; re-run without --{key.replace('_', '-')}"
+            )
+        recorded.append(value)
+    return recorded[0], recorded[1]
+
+
 @app.command(
     help="Create a new GitHub repo, fully configured. Re-run the same command to resume.\n\n"
     f"Languages (any number, or none): {', '.join(LANGS)}.",
@@ -251,6 +297,21 @@ def main(
             show_default=False,
         ),
     ] = None,
+    no_ci: Annotated[
+        bool,
+        typer.Option(
+            "--no-ci",
+            help="Public only: do not require CI checks; workflows and local checks remain.",
+        ),
+    ] = False,
+    no_pr: Annotated[
+        bool,
+        typer.Option(
+            "--no-pr",
+            help="Public only: do not require pull requests or PR reviews; "
+            "CI remains required unless --no-ci.",
+        ),
+    ] = False,
     lib: Annotated[
         bool,
         typer.Option(
@@ -385,6 +446,8 @@ def main(
             owner=owner,
             merge_methods=merge_methods,
             release_assets=release_assets,
+            no_ci=no_ci,
+            no_pr=no_pr,
             render_only=(author, description, year),
         )
         return
@@ -392,6 +455,12 @@ def main(
     # Only validated positional actions reach the renderer. Copier remains the
     # rendering implementation; parsing/help/version need none of its probes.
     from makeghrepo import scaffold
+
+    # Validate public-only semantics before rendering, authentication or Git init.
+    # Private repositories already have a separate policy: disable Actions before
+    # the initial push. Neither flag is permission to change that policy.
+    if private and (no_ci or no_pr):
+        raise fail("--no-ci and --no-pr only apply to public repositories")
 
     if render is not None:
         try:
@@ -406,6 +475,8 @@ def main(
                 "github_org": False,  # offline: no lookup, so previews show the personal text
                 "year": year if year is not None else "2026",
                 "private": bool(private),
+                "no_ci": no_ci,
+                "no_pr": no_pr,
                 "py_lib": lib,
                 "project_license": (project_license or ProjectLicense.NONE).value,
                 "merge_methods": list(merge_methods or config.DEFAULT_MERGE_METHODS),
@@ -442,6 +513,8 @@ def main(
         )
         base_dir = config.base_dir(saved)
         private_new = private if private is not None else saved.private
+        if private_new and (no_ci or no_pr):
+            raise ValueError("--no-ci and --no-pr only apply to public repositories")
         org = False
         if owner.lower() != user.lower():
             if github.owner_type(owner) != "Organization":
@@ -528,6 +601,14 @@ def main(
         if private is False and marker.get("private"):
             raise fail(f"{repo} was created private; re-run without --public or pick another name")
         want_private = bool(marker.get("private"))
+        # Read policy before smoke tests/commits/configuration: conflicting flags
+        # must fail without changing either the project or its remote settings.
+        try:
+            no_ci, no_pr = _resume_policy(marker, no_ci, no_pr)
+        except ValueError as exc:
+            raise fail(str(exc)) from exc
+        if want_private and (no_ci or no_pr):
+            raise fail("--no-ci and --no-pr only apply to public repositories")
         # Older makeghrepo versions always generated MIT, before recording a choice.
         recorded_license = marker.get("license", "MIT")
         if recorded_license not in ("none", "MIT"):
@@ -563,6 +644,8 @@ def main(
             "github_owner": owner,
             "github_org": org,
             "private": want_private,
+            "no_ci": no_ci,
+            "no_pr": no_pr,
             "py_lib": lib,
             "project_license": (project_license or ProjectLicense.NONE).value,
             "merge_methods": list(merge_methods),
@@ -574,11 +657,16 @@ def main(
         # fall back to the authenticated GitHub user so `git commit` never fails on that.
         gitops.ensure_identity(dest, author_name, f"{user}@users.noreply.github.com")
         # Written before the smoke test so an interrupted first run can still resume.
+        # Store both bools even when False. Legacy absence means enforced, while
+        # explicit True survives retries without requiring the user to repeat it.
+        # This tool-owned marker is local Git metadata, never a committed secret.
         gitops.write_marker(dest, {
             "schema": 1,
             "name": name,
             "owner": owner,
             "private": want_private,
+            "no_ci": no_ci,
+            "no_pr": no_pr,
             "languages": langs,
             "lib": lib,
             "license": (project_license or ProjectLicense.NONE).value,
@@ -610,6 +698,8 @@ def main(
                     "Restore the remote's private visibility before retrying"
                 )
             private = actual_private
+            if private and (no_ci or no_pr):
+                raise fail("--no-ci and --no-pr only apply to public repositories")
         else:
             private = want_private
             creation_attempted = True
@@ -642,6 +732,8 @@ def main(
     failed = github.configure_all(
         repo,
         private=private,
+        no_ci=no_ci,
+        no_pr=no_pr,
         push=push,
         log=typer.echo,
         org=org,

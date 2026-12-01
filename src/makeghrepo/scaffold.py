@@ -115,7 +115,7 @@ def language(word: str) -> str | None:
     return word if word in LANGUAGES else ALIASES.get(word)
 
 
-TEMPLATE_SOURCE = "https://github.com/benpshore/makeghrepo.git"
+TEMPLATE_SOURCE = "https://github.com/Shorewood-Analytics/makeghrepo.git"
 
 
 def template_revision() -> str:
@@ -170,6 +170,8 @@ def _revision_from_version(installed: str) -> str:
 
 
 def render(dest: Path, data: dict[str, object], *, template_ref: str | None = None) -> None:
+    if data.get("private") and (data.get("no_ci") or data.get("no_pr")):
+        raise ValueError("--no-ci and --no-pr only apply to public repositories")
     if dest.exists() and any(dest.iterdir()):
         raise FileExistsError(f"{dest} already exists and is not empty")
     revision = template_ref or template_revision()

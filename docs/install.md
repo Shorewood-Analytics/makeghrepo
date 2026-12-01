@@ -125,10 +125,11 @@ Both installed tools must pass help/version checks and render matching file name
 bytes, and executable bits for eight representative public/private and
 licensed/unlicensed projects.
 
-The installed wheel also runs five real-Git bootstrap and retry scenarios against a
-controlled GitHub fixture, recording the resulting settings, rulesets and push
-behavior. These tests use local bare remotes and never call GitHub or change live
-policy.
+The installed Python wheel also runs eleven real-Git bootstrap and retry
+scenarios against a controlled GitHub fixture, including the public CI/PR opt-outs,
+conflicting resumes and later stricter live rules. They record resulting settings,
+rulesets and push behavior. These tests use local bare remotes and never call
+GitHub or change live policy.
 
 The workflow's optional `release` input runs the same installation/render checks
 against a published stable tag's wheel instead, verifying its version before
