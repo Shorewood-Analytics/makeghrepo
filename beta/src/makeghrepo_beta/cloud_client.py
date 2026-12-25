@@ -53,9 +53,7 @@ class GhAPI:
                         raise ValueError("GitHub response exceeds size limit")
                 status = process.wait()
                 require(not expired.is_set(), "GitHub read timed out; retry the same run")
-                require(
-                    status == 0, f"GitHub read failed for {endpoint}; aborting"
-                )
+                require(status == 0, f"GitHub read failed for {endpoint}; aborting")
                 return bytes(data)
             finally:
                 timer.cancel()
