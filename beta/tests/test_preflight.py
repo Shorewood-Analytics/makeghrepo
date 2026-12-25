@@ -191,33 +191,48 @@ class PreflightTests(unittest.TestCase):
             "if sys.argv[-1] == 'user':\n"
             "    print(json.dumps({'id': 123, 'login': 'fixture-account'}))\n"
             "    sys.exit(0)\n"
+            "if sys.argv[-1] == 'repos/fixture-account/sample':\n"
+            "    print(json.dumps({'id': 456, 'full_name': 'fixture-account/sample'}))\n"
+            "    sys.exit(0)\n"
+            "print('SENSITIVE_BACKEND_DETAIL', file=sys.stderr)\n"
             "sys.exit(1)\n"
         )
         fake.chmod(0o700)
         destination_root = self.root / "uncreated"
-        result = subprocess.run(
-            [
-                sys.executable,
-                "-B",
-                "-m",
-                "makeghrepo_beta.cli",
-                "sample",
-                "--preflight",
-                "--root",
-                str(destination_root),
-                "--json",
-            ],
-            env={**os.environ, "PATH": str(probes), "PYTHONDONTWRITEBYTECODE": "1"},
-            capture_output=True,
-            text=True,
-            timeout=15,
-            check=False,
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        report = json.loads(result.stdout)
-        self.assertEqual(report["inputs"]["owner"], "fixture-account")
-        self.assertFalse(destination_root.exists())
-        self.assertEqual(list(self.root.iterdir()), [probes])
+        for name, expected_code in (("sample", 0), ("failed-sample", 1)):
+            with self.subTest(name=name):
+                result = subprocess.run(
+                    [
+                        sys.executable,
+                        "-B",
+                        "-m",
+                        "makeghrepo_beta.cli",
+                        name,
+                        "--preflight",
+                        "--root",
+                        str(destination_root),
+                        "--json",
+                    ],
+                    env={
+                        "PATH": str(probes),
+                        "PYTHONPATH": os.environ.get("PYTHONPATH", ""),
+                        "PYTHONDONTWRITEBYTECODE": "1",
+                    },
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, expected_code, result.stderr)
+                if expected_code == 0:
+                    report = json.loads(result.stdout)
+                    self.assertEqual(report["inputs"]["owner"], "fixture-account")
+                else:
+                    self.assertEqual(result.stdout, "")
+                    self.assertIn("request failed; aborting", result.stderr)
+                    self.assertNotIn("SENSITIVE_BACKEND_DETAIL", result.stderr)
+                self.assertFalse(destination_root.exists())
+                self.assertEqual(list(self.root.iterdir()), [probes])
 
 
 if __name__ == "__main__":
