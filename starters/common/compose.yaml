@@ -9,7 +9,7 @@ services:
     restart: unless-stopped
   tailscale:
     profiles: [tailnet]
-    image: tailscale/tailscale:v1.98.2
+    image: tailscale/tailscale:v1.94.1@sha256:21df0b5a84efa35c0a507f4dd2340e1b1295683634a28968707354d5bd991d9c
     depends_on: [app]
     environment:
       TS_HOSTNAME: quiet-otter
