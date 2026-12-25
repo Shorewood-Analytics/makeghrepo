@@ -1,0 +1,11 @@
+.git
+.env*
+.data
+.venv
+node_modules
+.build
+target
+dist
+*.db*
+*.key
+*.pem

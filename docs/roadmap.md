@@ -23,6 +23,14 @@ cleanup, create credentials, release, deploy or enable actual merges.
 
 ## Current evidence and integration boundaries
 
+The native launcher and prebuilt starter catalog are being integrated separately
+from the previous native implementation and the Python/Copier generator. The
+Rust CLI accepts six profiles. Hosted verification and publication are required
+before a new catalog can serve live launches. The CLI, desktop releases and
+generated profiles have separate build gates. The Python generator keeps its
+existing combination coverage and the isolated beta distribution. The numbered
+requirements below remain tracking targets.
+
 The inspected baseline already contains a shared TOML language registry, Copier
 templates, Python and Rust renderers (Rust is now parked on the `rust` branch,
 #150), Docker branches, offline `--render`, resume

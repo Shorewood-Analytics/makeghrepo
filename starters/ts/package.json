@@ -1,0 +1,20 @@
+{
+  "name": "quiet-otter",
+  "version": "0.1.0",
+  "description": "A TypeScript utility with a CLI, MCP server and private HTTP API",
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "bin": { "quiet-otter": "dist/main.js" },
+  "files": ["dist/", "web/", "openapi.json"],
+  "scripts": {
+    "start": "node src/main.ts",
+    "test": "node --test tests/*.test.mjs",
+    "check": "tsc --noEmit",
+    "build": "tsc",
+    "prepack": "npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.1",
+    "typescript": "5.9.3"
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "openapi": "3.1.0",
+  "info": { "title": "quiet-otter", "version": "0.1.0" },
+  "paths": {
+    "/api/status": {
+      "get": {
+        "operationId": "app_status",
+        "responses": {
+          "200": {
+            "description": "Application status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "name": { "type": "string" },
+                    "ready": { "type": "boolean" }
+                  },
+                  "required": ["name", "ready"]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,127 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  merge_group:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    # The bootstrap commit also uses GitHub's native skip directive.
+    if: github.event_name != 'push' || (!github.event.created && github.event.head_commit.message != 'Initialize project [skip ci]')
+    runs-on: __CI_RUNNER__
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install checksum-verified mise
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$RUNNER_OS-$RUNNER_ARCH" in
+            Linux-X64)
+              target=linux-x64
+              digest=a893a2fe6f59886986587b6aaa982cd0d7f978eba68b30a5e0959ad564183438 ;;
+            Linux-ARM64)
+              target=linux-arm64
+              digest=e8588cfda7830a6970146e1de6d23dd4d8f5d8ad03c29555df485cec5ab64c67 ;;
+            macOS-ARM64)
+              target=macos-arm64
+              digest=3ba40da0d135d35a5c32813a5cbea054ef42ff3b9b9051a93fa90bd541f75ac6 ;;
+            macOS-X64)
+              target=macos-x64
+              digest=fbfcc5dd584f62c90809318b5a76efd66221f6cd752af9f4908ab193e01b2b2b ;;
+            *) echo "Unsupported runner $RUNNER_OS-$RUNNER_ARCH" >&2; exit 1 ;;
+          esac
+          version=v2026.12.18
+          cd "$RUNNER_TEMP"
+          mkdir tools
+          curl -fsSL --retry 3 -o tools/mise \
+            "https://github.com/jdx/mise/releases/download/$version/mise-$version-$target"
+          echo "$digest  tools/mise" | shasum -a 256 -c -
+          chmod +x tools/mise
+          echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
+      - name: Install project tools and Just
+        run: |
+          mise trust mise.toml
+          mise install
+      - run: mise exec -- just test
+      - run: mise exec -- just build
+
+  ci:
+    name: ci
+    needs: check
+    if: always() && (github.event_name != 'push' || (!github.event.created && github.event.head_commit.message != 'Initialize project [skip ci]'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - run: test "${{ needs.check.result }}" = success
+
+  release:
+    needs: ci
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.ci.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: patch-release-${{ github.repository_id }}
+      cancel-in-progress: false
+      queue: max
+    steps:
+      # The publisher has no checkout and consumes only GitHub metadata.
+      - name: Reserve the next patch tag and publish this commit
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const repo = context.repo;
+            const { git, repos } = github.rest;
+            const tags = await github.paginate(repos.listTags, { ...repo, per_page: 100 });
+            const stable = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+            const versions = tags.filter(t => stable.test(t.name));
+            versions.sort((a, b) => b.name.localeCompare(a.name, 'en', { numeric: true }));
+            const existing = versions.filter(t => t.commit.sha === context.sha);
+            if (existing.length > 1) throw new Error('Multiple stable tags on this commit');
+            let tag = existing[0]?.name;
+            if (!tag) {
+              tag = 'v0.1.0';
+              if (versions.length) {
+                const [major, minor, patch] = versions[0].name.split('.');
+                tag = [major, minor, BigInt(patch) + 1n].join('.');
+              }
+              await git.createRef({ ...repo, ref: 'refs/tags/' + tag, sha: context.sha });
+            }
+            async function verifyTag() {
+              const { data } = await git.getRef({ ...repo, ref: 'tags/' + tag });
+              let target = data.object;
+              if (target.type === 'tag') {
+                target = (await git.getTag({ ...repo, tag_sha: target.sha })).data.object;
+              }
+              if (target.type !== 'commit' || target.sha !== context.sha) {
+                throw new Error('Tag target changed. Inspect ' + tag);
+              }
+            }
+            await verifyTag();
+            const lookup = () => repos.getReleaseByTag({ ...repo, tag });
+            let release = await lookup().catch(error => {
+              if (error.status !== 404) throw error;
+              return null;
+            });
+            if (!release) {
+              await repos.createRelease({
+                ...repo, tag_name: tag, target_commitish: context.sha, generate_release_notes: true,
+                make_latest: existing.length && tag !== versions[0].name ? 'false' : 'true'
+              });
+              release = await lookup();
+            }
+            if (release.data.tag_name !== tag || release.data.draft || release.data.prerelease) {
+              throw new Error('Unexpected release state for ' + tag);
+            }
+            await verifyTag();
+            core.info('Published ' + tag + ' for ' + context.sha);

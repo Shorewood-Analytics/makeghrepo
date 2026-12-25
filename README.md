@@ -1,8 +1,87 @@
 # makeghrepo
 
-One command creates a new, fully configured GitHub repo: public by default, and ready for any language or the ones you name.
+The native Rust launcher creates a blank application with a CLI, SQLite, stdio MCP,
+an HTTP API, WebAssembly, a GPUI window and Docker Compose. Pick Rust, Swift,
+Python, TypeScript, C or POSIX shell. Each starter owns its language toolchain.
+Python uses uv and TypeScript uses Node 24. The GPUI executable is shared.
 
-It exists to save keystrokes, and so that AI coding agents can start new repos without broad shell or GitHub admin access.
+## Start with a native app
+
+From this checkout, run `mise install` and `mise exec -- just build` to build the
+launcher. Preview a complete starter offline in a new directory.
+
+```sh
+./target/release/makeghrepo desk-tool swift --render desk-tool
+cd desk-tool
+mise install
+mise exec -- just run status
+mise exec -- just db-init
+mise exec -- just install
+```
+
+For prebuilt desktop tools, download the **Desktop binaries** workflow artifact
+for your platform and extract the artifact ZIP. From the checkout, use
+`just install /path/to/makeghrepo-TARGET.tar.gz`. This installs the native
+launcher and GPUI host to `~/.local/bin` and adds `mgr` and `makeghrepo`
+as aliases when those names are free. The native executable is always
+`makeghrepo-native`. An existing uv tool can coexist with it.
+
+```sh
+mgr --templates
+mgr --random-name
+mgr swift --dry-run
+mgr notebook python --render notebook
+mgr quick-web ts --render quick-web
+```
+
+With the matching starter catalog published on GitHub, `mgr swift` launches a
+randomly named Swift project. `mgr my-tool rust --owner my-org --private`
+uses a specific organization. Add `--project "My tools"` to link a GitHub
+Project by exact title and create it when absent. Use `--remote-only` to
+skip cloning. The native path uses REST, GraphQL and libgit2. Its host provides
+authorized HTTP access via `MAKEGHREPO_API_URL` or a configured client passed
+to the Rust library. The default endpoint is `https://api.github.com`.
+
+The **Starter projects** workflow builds, tests and publishes six
+`scaffolds/<language>` branches from trusted main. The launcher fetches the
+bundle and requires a byte match to its embedded revision before creating
+anything. Launch runs no project commands, compilers or tests. The initial
+application commit skips CI. Subsequent changes run CI, and successful main
+pushes get automatic patch releases. Rulesets block branch deletion and force
+pushes everywhere and require PRs and CI on main. The oldest open PR, including
+drafts, is retained by the daughter workflow. GitHub closes extras asynchronously.
+
+If publication is interrupted, inspect the reported target and retry with
+the **same name and options** plus `--resume`. The local journal lives under
+`MAKEGHREPO_DIR` (default `~/code/GitHub`). A lost repository creation response
+requires manual verification before reuse. A GitHub plan that disallows
+rulesets can leave a published project awaiting protection.
+
+### Day-to-day commands
+
+| Command | Behavior |
+| --- | --- |
+| `just gui` | Open a blank native GPUI window |
+| `just menubar` | Open the Swift menu bar helper on macOS |
+| `just shortcut` | Print the installed status command for Apple Shortcuts |
+| `just serve` | Serve the API and bundled WASM app on a Unix socket |
+| `just tailscale` | Start the private Tailscale Serve deployment through Compose |
+| `just mcp` | Run the MCP server on standard I/O |
+| `mgr status OWNER/REPO` | Report branches, PRs, drafts, CI and CodeQL |
+| `mgr triage OWNER/REPO` | Preview deduplicated issues. Add `--apply` to create them |
+| `mgr adopt DIR PROFILE` | Preview adding managed tooling to an existing checkout |
+| `mgr pull DIR` | Preview a fast-forward using cached refs. Add `--apply` to fetch and fast-forward a clean checkout |
+| `mgr sync DIR` | Preview managed file updates and list preserved local edits |
+
+Apply adoption or template updates with `--apply` on a clean review branch.
+Review the resulting changes before committing. Adopted projects retain their
+own workflows. The generated README explains how to enable Apple, Google and
+GitHub sign-in for your app using Supabase Auth.
+
+## Python generator and compatibility
+
+The following sections describe the separate uv-installed Python generator,
+which retains the wider language combinations and its existing bootstrap path.
 
 Experimental work lives in the separate [makeghrepo-beta package](beta/README.md).
 Its first increment adds transactional offline generation and a genuine
@@ -270,15 +349,20 @@ Main-push CI runs independently for each run; only superseded PR runs are cancel
 | docker | `Dockerfile` for your language (non-root, `/data` volume), `compose.yaml` (app service, `appdata` volume), `.dockerignore` | hadolint, `docker build` (CI) |
 | shell | `scripts/hello.sh` | shellcheck |
 
-## Rust implementation
+## Historical Rust releases
 
-The Rust implementation is parked on the `rust` branch (see #150).
+The previous Rust implementation is preserved on the `rust` branch (see #150).
 
 Releases up to v0.51.0 still carry its prebuilt binaries; later releases are
 Python-only. Generating Rust *projects* (`makeghrepo NAME rust`) is unchanged. See
 [the native binaries section](docs/install.md#native-rust-binaries-parked).
 
 ## Develop
+
+Use `mise exec -- just` to list commands for the native launcher and Python
+generator. `just check` runs format, lint and fast tests. The shared files in
+`starters/common` and language directories are assembled by Cargo at build time.
+Test a published candidate with `python3 scripts/check-launcher target/debug/makeghrepo`.
 
 ```sh
 uv sync
@@ -347,4 +431,4 @@ released version or a published reviewed commit before sharing daughter answers.
 `mise run bump:patch:preview` shows the next patch tag without effects.
 `mise run bump:patch` creates an annotated **local-only** patch tag on a clean
 commit; it never commits, pushes, or publishes. Neither command changes the
-existing automatic minor-release policy. Follow normal PR/release procedures.
+automatic patch-release policy. Follow normal PR/release procedures.

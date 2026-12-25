@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""Check an installed starter outside its checkout using only disposable local state."""
+
+# Assertions are intentional in this standalone acceptance check.
+# ruff: noqa: S101
+
+import argparse
+import json
+import os
+import socket
+import sqlite3
+import subprocess
+import tempfile
+import time
+from contextlib import closing
+from http.client import HTTPResponse
+from pathlib import Path
+
+
+def check_mcp(run, status):
+    messages = [
+        {"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
+        {"method": "notifications/initialized"},
+        {"id": 2, "method": "tools/list"},
+        {"id": 3, "method": "tools/call", "params": {"name": "app_status"}},
+        {"id": 4, "method": "tools/call", "params": {"name": "missing"}},
+    ]
+    payload = "".join(json.dumps({"jsonrpc": "2.0", **msg}) + "\n" for msg in messages)
+    replies = [json.loads(line) for line in run("mcp", payload).splitlines()]
+    assert [reply["id"] for reply in replies] == [1, 2, 3, 4]
+    assert replies[0]["result"]["protocolVersion"] == "2025-06-18"
+    assert replies[1]["result"]["tools"][0]["name"] == "app_status"
+    assert json.loads(replies[2]["result"]["content"][0]["text"]) == status
+    assert replies[3]["error"]["code"] == -32602
+
+
+def get(path, route, expected=200):
+    with socket.socket(socket.AF_UNIX) as client:
+        client.settimeout(5)
+        client.connect(str(path))
+        client.sendall(f"GET {route} HTTP/1.0\r\nHost: app\r\nConnection: close\r\n\r\n".encode())
+        with HTTPResponse(client) as response:
+            response.begin()
+            assert response.status == expected, (route, response.status)
+            return response.read()
+
+
+def check_server(server, path, status):
+    try:
+        deadline = time.monotonic() + 10
+        while True:
+            try:
+                response = get(path, "/api/status")
+                break
+            except (FileNotFoundError, ConnectionRefusedError) as error:
+                if server.poll() is not None or time.monotonic() >= deadline:
+                    raise RuntimeError("Starter did not accept Unix socket requests") from error
+                time.sleep(0.05)
+        assert json.loads(response) == status
+        assert "/api/status" in json.loads(get(path, "/openapi.json"))["paths"]
+        assert get(path, "/app.wasm").startswith(b"\x00asm")
+        for route in ("/", "/app.js", "/style.css"):
+            assert get(path, route), route
+        get(path, "/app.db", 404)
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            server.kill()
+            server.wait()
+            raise
+    assert not path.exists(), "Starter left its socket behind"
+
+
+def check(app, root):
+    data = root / "app data"
+    path = root / "app.sock"
+    env = {"PATH": os.environ["PATH"], "APP_DATA": str(data), "APP_SOCKET": str(path)}
+
+    def run(command, payload="", *, expect_failure=False):
+        result = subprocess.run(
+            [app, command],
+            cwd=root,
+            env=env,
+            input=payload,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE if expect_failure else None,
+            check=not expect_failure,
+            timeout=10,
+        )
+        if expect_failure:
+            assert result.returncode > 0, f"{command} should reject this input"
+        return result.stdout
+
+    status = json.loads(run("status"))
+    assert status == {"name": app.name, "ready": True}
+    for _ in range(2):
+        assert Path(json.loads(run("db-init"))["database"]) == data / "app.db"
+    check_mcp(run, status)
+    check_server(subprocess.Popen([app, "serve"], cwd=root, env=env), path, status)
+    with closing(sqlite3.connect(data / "app.db")) as db:
+        assert db.execute("PRAGMA user_version").fetchone() == (1,)
+        assert not db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+        db.execute("PRAGMA user_version = 2")
+        run("db-init", expect_failure=True)
+        assert db.execute("PRAGMA user_version").fetchone() == (2,)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("executable", type=Path)
+    executable = parser.parse_args().executable
+    if not executable.is_absolute():
+        parser.error("pass an absolute path to the installed executable")
+    with tempfile.TemporaryDirectory() as temp:
+        check(executable, Path(temp))
+    print(f"Verified {executable.name} CLI, SQLite, MCP, HTTP and web assets")

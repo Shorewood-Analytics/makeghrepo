@@ -1,0 +1,64 @@
+name: One open PR
+
+on:
+  pull_request_target:
+    types: [opened, reopened, ready_for_review, converted_to_draft]
+  schedule:
+    - cron: "17 * * * *"
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: one-open-pr-${{ github.repository_id }}
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  reconcile:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      # The workflow runs on the trusted default branch. PRs supply data only.
+      - name: Keep the oldest open PR, including drafts and bots
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const repo = context.repo;
+            const { pulls, git } = github.rest;
+            const open = await github.paginate(pulls.list, {
+              ...repo, state: 'open', sort: 'created', direction: 'asc', per_page: 100
+            });
+            if (open.length < 2) return;
+            const seen = new Set();
+            for (const pr of open) {
+              if (seen.has(pr.number) || pr.state !== 'open' || !pr.head.sha ||
+                  !Number.isFinite(Date.parse(pr.created_at))) {
+                throw new Error('Inconsistent open PR list. Retry with a fresh inventory.');
+              }
+              seen.add(pr.number);
+            }
+            open.sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at)
+              || a.number - b.number);
+            const [keeper, ...extras] = open;
+            async function check(pr, state) {
+              const { data } = await pulls.get({ ...repo, pull_number: pr.number });
+              if (data.state !== state || data.head.sha !== pr.head.sha) {
+                throw new Error('PR #' + pr.number + ' changed during reconciliation');
+              }
+            }
+            for (const extra of extras) {
+              await Promise.all([check(keeper, 'open'), check(extra, 'open')]);
+              const { data } = await git.getRef({
+                ...repo, ref: 'heads/' + context.payload.repository.default_branch
+              });
+              if (data.object.sha !== context.sha) {
+                throw new Error('Default branch advanced. Await a fresh run.');
+              }
+              core.info('Keeping #' + keeper.number + ', closing #' + extra.number
+                + ' at ' + extra.head.sha);
+              await pulls.update({ ...repo, pull_number: extra.number, state: 'closed' });
+              await Promise.all([check(keeper, 'open'), check(extra, 'closed')]);
+            }

@@ -1,0 +1,53 @@
+set positional-arguments
+export APP_DATA := env("APP_DATA", ".data")
+export APP_SOCKET := env("APP_SOCKET", APP_DATA / "app.sock")
+
+default:
+    @just --list
+
+import 'language.just'
+
+# Create or migrate the local SQLite store.
+db-init: (run "db-init")
+
+# Connect via MCP over stdio.
+mcp: (run "mcp")
+
+# Start the API and the compiled web app on a Unix socket.
+serve: (run "serve")
+
+alias api := serve
+
+# Use the prebuilt GPUI host shared by native and interpreted apps.
+gui:
+    @just run status | makeghrepo-gui quiet-otter --stdin
+
+# Rebuild the optional WebAssembly view after editing web/app.wat.
+wasm:
+    wat2wasm web/app.wat -o web/app.wasm
+
+# Start the application container with persistent storage.
+compose:
+    docker compose up --build
+
+# Start the private Tailscale sidecar with the application.
+tailscale:
+    docker compose --profile tailnet up --build
+
+# Print a command for the Run Shell Script action in Apple Shortcuts.
+shortcut:
+    @printf '"%s" status\n' "$(command -v quiet-otter || echo "$HOME/.local/bin/quiet-otter")"
+
+# Install a short command alongside the existing executable.
+alias-tool name:
+    #!/bin/sh
+    set -eu
+    case "$1" in [a-zA-Z]*) ;; *) exit 2 ;; esac
+    case "$1" in *[!a-zA-Z0-9_-]*) exit 2 ;; esac
+    executable="$(command -v quiet-otter || echo "$HOME/.local/bin/quiet-otter")"
+    test -x "$executable" || { echo "Run just install first" >&2; exit 1; }
+    target="$(dirname "$executable")/$1"
+    test ! -e "$target" && test ! -L "$target" || { echo "Command already exists: $target" >&2; exit 1; }
+    ln -s "$executable" "$target"
+
+check: test build

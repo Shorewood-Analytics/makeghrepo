@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""Exercise a native launch against an in-memory GitHub API with no tools on PATH."""
+
+# Assertions are intentional in this standalone acceptance check.
+# ruff: noqa: S101
+
+import argparse
+import base64
+import json
+import subprocess
+import tempfile
+from collections import Counter
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from threading import Thread
+
+REPO = "fixture/launcher-test"
+ROOT = f"/repos/{REPO}"
+CATALOG = (
+    "/repos/Shorewood-Analytics/makeghrepo/contents/.makeghrepo-bundle.json?ref=scaffolds%2Frust"
+)
+SEED, TREE, COMMIT = "1" * 40, "2" * 40, "3" * 40
+
+
+class GitHub(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def reply(self, body, status=200):
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(json.dumps(body).encode())
+
+    def do_GET(self):
+        api = self.server
+        if self.path == "/user":
+            self.reply({"login": "fixture"})
+        elif self.path == CATALOG:
+            self.reply({"encoding": "base64", "content": base64.encodebytes(api.bundle).decode()})
+        elif self.path == ROOT:
+            self.reply(api.repo, 200 if api.repo else 404)
+        elif self.path == f"{ROOT}/git/ref/heads/main":
+            self.reply({"object": {"sha": api.head}})
+        elif self.path == f"{ROOT}/commits/{SEED}":
+            self.reply({"parents": [], "files": [{"filename": "README.md"}]})
+        elif self.path == f"{ROOT}/rulesets?per_page=100":
+            self.reply(api.policies)
+        else:
+            self.send_error(404)
+
+    def do_POST(self):
+        api = self.server
+        api.writes[self.path] += 1
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path == "/user/repos":
+            api.repo = {
+                "id": 42,
+                "full_name": "fixture/" + body["name"],
+                "default_branch": "main",
+                "private": body["private"],
+            }
+            self.reply(api.repo, 201)
+        elif self.path == f"{ROOT}/git/blobs":
+            self.reply({"sha": "4" * 40}, 201)
+        elif self.path == f"{ROOT}/git/trees":
+            api.files = {entry["path"]: entry for entry in body["tree"]}
+            self.reply({"sha": TREE}, 201)
+        elif self.path == f"{ROOT}/git/commits" and body["parents"] == [SEED]:
+            self.reply({"sha": COMMIT, "tree": {"sha": body["tree"]}}, 201)
+        elif self.path == f"{ROOT}/rulesets":
+            api.policies.append(body)
+            self.reply(body, 201)
+        else:
+            self.send_error(422)
+
+    def do_PATCH(self):
+        api = self.server
+        api.writes[self.path] += 1
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path != f"{ROOT}/git/refs/heads/main" or body != {"sha": COMMIT, "force": False}:
+            self.send_error(422)
+            return
+        # GitHub accepted the commit, but the response was lost in transit.
+        api.head = COMMIT
+        self.close_connection = True
+
+
+def exercise(binary, work, api):
+    base = work / "projects"
+    env = {
+        "PATH": "",
+        "HOME": str(work),
+        "MAKEGHREPO_DIR": str(base),
+        "MAKEGHREPO_API_URL": f"http://127.0.0.1:{api.server_port}",
+    }
+
+    def run(*args, success=True):
+        result = subprocess.run(
+            [binary, *args], cwd=work, env=env, text=True, capture_output=True, timeout=20
+        )
+        assert (result.returncode == 0) == success, result
+        return result
+
+    run("--export", "rust", work / "starter")
+    bundle = (work / "starter/.makeghrepo-bundle.json").read_bytes()
+    launch = ["launcher-test", "rust", "--remote-only"]
+    api.bundle = bundle + b"\n"
+    failed = run(*launch, success=False)
+    assert "mismatch" in failed.stderr.lower(), failed
+    assert not api.writes and not base.exists()
+
+    api.bundle = bundle
+    run(*launch, success=False)
+    journal = base / ".launcher-test.launch.json"
+    assert api.head == json.loads(journal.read_text())["commit"] == COMMIT
+    assert not api.policies
+    assert ".makeghrepo-bundle.json" not in api.files
+    assert "launcher-test" in api.files["Cargo.toml"]["content"]
+    assert "web/app.wasm" in api.files
+    writes = api.writes.copy()
+    assert writes["/user/repos"] == writes[f"{ROOT}/git/refs/heads/main"] == 1
+    api.bundle = b"newer starter published after interruption"
+    run(*launch, "--resume")
+    writes[f"{ROOT}/rulesets"] += 2
+    assert api.writes == writes
+    assert not journal.exists() and not (base / "launcher-test").exists()
+
+    for policy in api.policies:
+        assert policy["target"] == "branch" and policy["enforcement"] == "active"
+        assert policy["bypass_actors"] == []
+        assert policy["conditions"]["ref_name"]["exclude"] == []
+    rules = {
+        tuple(p["conditions"]["ref_name"]["include"]): {r["type"] for r in p["rules"]}
+        for p in api.policies
+    }
+    assert {"deletion", "non_fast_forward"} <= rules[("~ALL",)]
+    assert {"pull_request", "required_status_checks"} <= rules[("~DEFAULT_BRANCH",)]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", nargs="?", type=Path, default=Path("target/debug/makeghrepo"))
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory() as work, HTTPServer(("127.0.0.1", 0), GitHub) as api:
+        api.head = SEED
+        api.repo = None
+        api.policies = []
+        api.writes = Counter()
+        thread = Thread(target=api.serve_forever)
+        thread.start()
+        try:
+            exercise(args.binary.resolve(strict=True), Path(work), api)
+        finally:
+            api.shutdown()
+            thread.join()
+    print("Verified starter pin, lost publication response, resume and branch rules")
+
+
+if __name__ == "__main__":
+    main()

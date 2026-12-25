@@ -1,6 +1,8 @@
 # Task-scoped tools only; no shell activation or global configuration changes.
 [tools]
 uv = "0.13.7"
+just = "1.46.0"
+rust = "1.101.0"
 
 [tasks."bump:patch"]
 description = "Create a local patch tag from a clean commit; never push or publish"

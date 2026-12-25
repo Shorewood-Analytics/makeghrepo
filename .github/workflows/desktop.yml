@@ -1,0 +1,82 @@
+name: Desktop binaries
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Desktop (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, target: x86_64-unknown-linux-gnu }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
+          - { os: macos-15, target: aarch64-apple-darwin }
+    env:
+      TARGET: ${{ matrix.target }}
+      RUSTUP_TOOLCHAIN: "1.101.0"
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Linux build dependencies for Git, X11 and Wayland
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libssl-dev libfontconfig1-dev libfreetype-dev libwayland-dev \
+            libx11-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+      - name: Verify Xcode and the Metal shader toolchain
+        if: runner.os == 'macOS'
+        run: |
+          xcodebuild -version
+          if ! xcrun -sdk macosx metal --version; then
+            xcodebuild -downloadComponent MetalToolchain
+          fi
+          xcrun -sdk macosx --find metal
+          xcrun -sdk macosx --find metallib
+      - name: Install Rust and verify the native target
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
+          rustc -vV | grep -Fx "host: $TARGET"
+      - name: Build the CLI and the desktop host
+        run: |
+          cargo build --locked --release -j 2
+          cargo build --locked --release -j 2 --manifest-path desktop/Cargo.toml
+      - name: Package and verify both executables
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="makeghrepo-$TARGET.tar.gz"
+          mkdir "$RUNNER_TEMP/bundle" "$RUNNER_TEMP/dist" "$RUNNER_TEMP/check"
+          cd "$RUNNER_TEMP/bundle"
+          install -m 755 "$CARGO_TARGET_DIR/release/makeghrepo" .
+          install -m 755 "$CARGO_TARGET_DIR/release/makeghrepo-gui" .
+          shasum -a 256 makeghrepo makeghrepo-gui > SHA256SUMS
+          tar -czf "../dist/$archive" makeghrepo makeghrepo-gui SHA256SUMS
+          cd ../dist
+          shasum -a 256 "$archive" > "$archive.sha256"
+          shasum -a 256 -c "$archive.sha256"
+          cd ../check
+          tar -xzf "../dist/$archive"
+          shasum -a 256 -c SHA256SUMS
+          test -x makeghrepo-gui
+          ./makeghrepo --help
+      - name: Upload the native bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: makeghrepo-${{ matrix.target }}
+          path: ${{ runner.temp }}/dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

@@ -1,0 +1,26 @@
+services:
+  app:
+    build: .
+    environment:
+      APP_DATA: /data
+      APP_SOCKET: /data/app.sock
+    volumes:
+      - app-data:/data
+    restart: unless-stopped
+  tailscale:
+    profiles: [tailnet]
+    image: tailscale/tailscale:v1.98.2
+    depends_on: [app]
+    environment:
+      TS_HOSTNAME: quiet-otter
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_USERSPACE: "true"
+      TS_SERVE_CONFIG: /config/serve.json
+      TS_AUTHKEY: ${TS_AUTHKEY:-}
+    volumes:
+      - tailnet-state:/var/lib/tailscale
+      - app-data:/data:ro
+      - ./tailscale:/config:ro
+volumes:
+  app-data:
+  tailnet-state:

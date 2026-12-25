@@ -1,0 +1,3 @@
+[tools]
+just = "1.46.0"
+# Use Swift 6.1+ from Xcode or the Linux system toolchain.

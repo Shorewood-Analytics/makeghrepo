@@ -1,0 +1,29 @@
+[project]
+name = "quiet-otter"
+version = "0.1.0"
+description = "A Python utility with a CLI, MCP server and private HTTP API"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+quiet-otter = "app_core.__main__:main"
+
+[build-system]
+requires = ["hatchling>=1.32,<2"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/app_core"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"web" = "app_core/assets/web"
+"openapi.json" = "app_core/assets/openapi.json"
+
+[tool.hatch.build.targets.sdist]
+include = ["src", "tests", "web", "openapi.json", "pyproject.toml", "uv.lock"]
+
+[dependency-groups]
+dev = ["ruff>=0.17.3,<0.18"]
+
+[tool.ruff]
+line-length = 100

@@ -1,0 +1,8 @@
+html { color-scheme: light dark; font: 1rem system-ui, sans-serif; }
+body { margin: 0; background: light-dark(#fafafa, #17191d); }
+main { min-height: 100dvh; }
+header { position: absolute; right: 1rem; top: 1rem; text-align: right; }
+button { font: inherit; padding: .65rem 1rem; border: 1px solid #8888; border-radius: .5rem; cursor: pointer; }
+button:focus-visible { outline: 3px solid #538ffb; outline-offset: 3px; }
+section:not([hidden]) { display: grid; gap: .5rem; margin-top: .75rem; }
+output { position: fixed; bottom: 1rem; left: 1rem; }
