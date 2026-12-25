@@ -89,9 +89,18 @@ def main():
         root = Path(temp)
         env = {
             **{
-                key: value
-                for key, value in os.environ.items()
-                if key not in {"PYTHONPATH", "UV_PROJECT_ENVIRONMENT", "VIRTUAL_ENV"}
+                key: os.environ[key]
+                for key in os.environ
+                if not key.startswith(("GH_", "GITHUB_"))
+                and key not in {
+                    "PYTHONPATH",
+                    "UV_PROJECT_ENVIRONMENT",
+                    "VIRTUAL_ENV",
+                    "UV_GITHUB_TOKEN",
+                    "SSH_AUTH_SOCK",
+                    "GIT_ASKPASS",
+                    "SSH_ASKPASS",
+                }
             },
             "UV_TOOL_DIR": str(root / "tools"),
             "UV_TOOL_BIN_DIR": str(root / "bin"),

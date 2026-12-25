@@ -112,12 +112,9 @@ class PreflightTests(unittest.TestCase):
                 return {"id": 123, "login": "account"}
             raise RuntimeError("403 or 404: SENSITIVE_BACKEND_DETAIL")
 
-        report = preflight.inspect(plan, read)
-        states = {item["capability"]: item["status"] for item in report["observations"]}
-        self.assertEqual(states["owner_policy"], "unknown")
-        self.assertEqual(states["target"], "unknown")
-        self.assertNotIn("SENSITIVE_BACKEND_DETAIL", json.dumps(report))
-        self.assertEqual(states["live_execution"], "unsupported")
+        with self.assertRaisesRegex(RuntimeError, "request failed; aborting") as caught:
+            preflight.inspect(plan, read)
+        self.assertNotIn("SENSITIVE_BACKEND_DETAIL", str(caught.exception))
 
     def test_existing_repository_permission_does_not_authorize_creation(self):
         plan = build_plan(Request(words=("sample",), owner="account", root=self.root))

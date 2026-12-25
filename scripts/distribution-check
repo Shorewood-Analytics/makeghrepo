@@ -191,8 +191,8 @@ def check_license(root: Path, requested: str | None) -> None:
 
 def isolated_env(root: Path) -> dict[str, str]:
     env = {
-        key: value
-        for key, value in os.environ.items()
+        key: os.environ[key]
+        for key in os.environ
         if not key.startswith(("GH_", "GITHUB_", "UV_", "PIP_", "GIT_"))
         and key not in {"SSH_AUTH_SOCK", "GIT_ASKPASS", "SSH_ASKPASS", "PYTHONPATH", "VIRTUAL_ENV"}
     }

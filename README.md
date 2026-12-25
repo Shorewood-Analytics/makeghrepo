@@ -1,5 +1,18 @@
 # makeghrepo
 
+## Host boundary: no GitHub authentication management
+
+**makeghrepo does not authenticate to GitHub.** It never reads, extracts, accepts,
+stores, prints, changes, refreshes or revokes GitHub tokens, never invokes login,
+and never changes host credential configuration. Authentication must already be
+provisioned outside the tool. The native caller supplies an already authorized
+operation interface; the legacy Python CLI uses ordinary operations through the
+host's existing GitHub CLI. A failed remote request is reported as a failed operation; the launcher aborts
+without login, credential recovery, privilege escalation or fallback. Already
+completed or in-flight ordinary operations are not undone by a failure. Offline
+preview and rendering need no network access. This boundary does not alter
+GitHub Actions' own job-scoped permissions or the optional daughter app's sign-in.
+
 The native Rust launcher creates a blank application with a CLI, SQLite, stdio MCP,
 an HTTP API, WebAssembly, a GPUI window and Docker Compose. Pick Rust, Swift,
 Python, TypeScript, C or POSIX shell. Each starter owns its language toolchain.
@@ -38,9 +51,12 @@ With the matching starter catalog published on GitHub, `mgr swift` launches a
 randomly named Swift project. `mgr my-tool rust --owner my-org --private`
 uses a specific organization. Add `--project "My tools"` to link a GitHub
 Project by exact title and create it when absent. Use `--remote-only` to
-skip cloning. The native path uses REST, GraphQL and libgit2. Its host provides
-authorized HTTP access via `MAKEGHREPO_API_URL` or a configured client passed
-to the Rust library. The default endpoint is `https://api.github.com`.
+skip cloning. The native path uses REST, GraphQL and libgit2. The host provides
+its existing authorized HTTP operation interface via the non-secret endpoint
+`MAKEGHREPO_API_URL` or a caller-provided client. The default endpoint is
+`https://api.github.com`; an ordinary standalone client will fail if the host
+has not provided access to it. The launcher does not read the GitHub CLI's
+stored credential or token environment variables.
 
 The **Starter projects** workflow builds, tests and publishes six
 `scaffolds/<language>` branches from trusted main. The launcher fetches the
@@ -108,9 +124,9 @@ render(starter, Path("sample"))
 uv tool install git+https://github.com/Shorewood-Analytics/makeghrepo
 ```
 
-makeghrepo uses the token `gh` already has: a classic PAT with `repo`, `workflow`
-(to push workflow files) and `project` (for project boards) scopes. Add a missing
-scope to that PAT at <https://github.com/settings/tokens>.
+Repository operations require the host's existing working Git and GitHub CLI
+operation interface. makeghrepo does not set it up, inspect credentials, or
+change permissions. If an operation fails, stop and report the failure.
 
 Update the existing unpinned Git installation with `uv tool upgrade makeghrepo`,
 then check `makeghrepo --version`. Python and Copier remain supported. See
@@ -273,8 +289,8 @@ enabling merge commits (the default) leaves out the required-linear-history rule
 and a narrowed set without them keeps it. Force-push and deletion stay blocked either way.
 
 `--owner LOGIN` (or `MAKEGHREPO_OWNER`) creates the repository in an organization
-instead of your account. makeghrepo checks the login with the authenticated `gh`
-token first: your own login behaves as if the flag were absent, another user's
+instead of your account. The normal account metadata response identifies the
+caller: your own login behaves as if the flag were absent, another user's
 account is refused, and an organization is accepted. Whether that organization lets
 you create a repo of the requested visibility is GitHub's decision at creation time;
 a refusal there stops the run before anything is pushed. The commit identity stays
@@ -282,7 +298,7 @@ yours. Resuming an organization project needs the same `--owner`; the resume mar
 records it and a mismatch is refused. Organization repositories get the PR/CI gate
 **without** an owner bypass — see [owner pushes](docs/owner-pushes.md#organizations).
 
-No git identity or GitHub auth setup needed beyond the token described under Install: makeghrepo falls back to a `users.noreply.github.com` commit identity if none is configured, and never touches your global git config.
+makeghrepo falls back to a `users.noreply.github.com` commit identity if none is configured, and never touches your global git config. Commit identity does not grant remote access.
 
 Local checks run third-party code: npm packages, pinned `npx`/`uvx` tools, and the new project's own tests. They run with credential *channels* removed from the environment: no `GH_*`/`GITHUB_*` variables, no keyring session, no ssh agent. That is not isolation: a check can still read files under your home directory, including `gh`'s stored token (#113 tracks an OS-level sandbox). Until then, treat a generated project's checks like any code you run by hand. npm installs use `--ignore-scripts`. Checks that can't work on this machine are skipped and left to CI, which runs them on GitHub:
 

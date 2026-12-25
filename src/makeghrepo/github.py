@@ -1,4 +1,4 @@
-"""GitHub setup via the ``gh`` CLI (which owns auth; we never touch tokens).
+"""Repository operations through the host's existing GitHub CLI interface.
 
 Every step is idempotent, so ``makeghrepo NAME`` can be re-run
 after a partial failure.
@@ -29,12 +29,30 @@ class GhError(RuntimeError):
 
 
 def gh(*args: str, body: Any = None) -> str:
+    # Deliberately allow only ordinary repository operations used by this module.
+    allowed = {
+        ("repo", "view"),
+        ("repo", "create"),
+        ("project", "list"),
+        ("project", "create"),
+        ("project", "link"),
+        ("label", "create"),
+    }
+    if not args or (args[0] != "api" and tuple(args[:2]) not in allowed):
+        raise GhError("Unsupported host operation; aborting")
     cmd = ["gh", *args] + (["--input", "-"] if body is not None else [])
-    result = subprocess.run(
-        cmd, input=None if body is None else json.dumps(body), capture_output=True, text=True
-    )
+    if body is None:
+        result = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    else:
+        result = subprocess.run(cmd, input=json.dumps(body), capture_output=True, text=True)
     if result.returncode != 0:
-        raise GhError(f"{' '.join(cmd)}\n{(result.stderr or result.stdout).strip()}")
+        # Only preserve the expected missing-repository classification. Never
+        # relay raw backend diagnostics or suggestions to change the host.
+        if tuple(args[:2]) == ("repo", "view") and "Could not resolve to a Repository" in (
+            result.stderr or result.stdout
+        ):
+            raise GhError("Could not resolve to a Repository")
+        raise GhError(f"GitHub host operation failed (exit {result.returncode}); aborting")
     return result.stdout
 
 

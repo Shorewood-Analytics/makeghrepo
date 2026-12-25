@@ -241,7 +241,7 @@ def _dry_run(
         "checks, commit, create the GitHub repository, apply settings, then push main."
     )
     typer.echo(
-        "Unverified: GitHub identity/authentication, the owner's existence and type, "
+        "Unverified: GitHub account metadata, the owner's existence and type, "
         "repository availability and remote state, local resume metadata, and local tool "
         "availability."
     )

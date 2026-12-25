@@ -32,6 +32,22 @@ def test_check_env_filters_uv_controls_without_changing_parent(monkeypatch):
     assert parent == before
 
 
+def test_excluded_environment_values_are_never_read(monkeypatch):
+    class NameOnly(dict):
+        def __getitem__(self, key):
+            if key in {"GH_TOKEN", "GITHUB_TOKEN", "UV_GITHUB_TOKEN"}:
+                raise AssertionError("excluded value was read")
+            return super().__getitem__(key)
+
+        def items(self):
+            raise AssertionError("environment values must not be enumerated")
+
+    monkeypatch.setattr(
+        os, "environ", NameOnly(GH_TOKEN=None, GITHUB_TOKEN=None, UV_GITHUB_TOKEN=None, KEEP_ME="1")
+    )
+    assert scaffold.check_env() == {"UV_NO_ENV_FILE": "1", "KEEP_ME": "1"}
+
+
 @pytest.mark.parametrize("skip", [False, True])
 def test_every_check_stage_receives_uv_policy(tmp_path, monkeypatch, skip):
     """Cover probes, required locks, install, and pooled checks at the real caller."""

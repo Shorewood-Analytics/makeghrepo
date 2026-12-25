@@ -33,6 +33,7 @@ class GhAPI:
         expired = threading.Event()
         with subprocess.Popen(
             ["gh", "api", "--hostname", "github.com", "--method", "GET", endpoint],
+            stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
         ) as process:
@@ -53,7 +54,7 @@ class GhAPI:
                 status = process.wait()
                 require(not expired.is_set(), "GitHub read timed out; retry the same run")
                 require(
-                    status == 0, f"GitHub read failed for {endpoint}; check gh access and retry"
+                    status == 0, f"GitHub read failed for {endpoint}; aborting"
                 )
                 return bytes(data)
             finally:

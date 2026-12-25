@@ -69,6 +69,13 @@ Reinspect their current heads and tests before integration. Beta shares baseline
 registry/templates without editing them; stable rendered output must stay
 unchanged. Its separate workflow orchestration is not a claim of execution parity.
 
+## Host operation boundary
+
+The launcher never manages GitHub authentication or tokens. Host-provided normal
+repository operations are the only remote interface; denied or failed requests
+abort without login, credential reading, configuration repair or escalation.
+Capability checks below mean ordinary operation results, not credential probes.
+
 ## Numbered requirements
 
 | # | Requirement and acceptance boundary |

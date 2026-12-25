@@ -36,8 +36,9 @@ resolved destinations use `OWNER/public/NAME` or `OWNER/private/NAME`. This does
 not move stable projects or implement organization creation.
 
 `--preflight` is a separate read-only observation mode: it invokes `gh api` GET
-requests for account and target metadata, with the existing gh authentication.
-It creates no project, journal, credentials or settings. Missing/inaccessible
+requests through the host's existing operation interface for account and target
+metadata. A transport failure aborts. It creates no project, journal, credentials
+or settings, and never reads or changes credentials. Missing/inaccessible
 repositories and unknown rights stay unknown; name availability is not reserved.
 Existing-repository permissions do not establish creation rights, runner capacity
 or quota. No token values, authentication headers or raw backend errors are

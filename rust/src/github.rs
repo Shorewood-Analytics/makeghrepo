@@ -19,29 +19,42 @@ pub fn field<'a>(object: &'a Value, key: &str) -> Result<&'a str> {
         .with_context(|| format!("Expected GitHub field {key}"))
 }
 
+fn validate_endpoint(base: &str) -> Result<()> {
+    let url = reqwest::Url::parse(base).context("Invalid host operation endpoint")?;
+    ensure!(
+        (url.scheme() == "https"
+            || (url.scheme() == "http" && url.host_str() == Some("127.0.0.1")))
+            && url.host_str().is_some()
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.query().is_none()
+            && url.fragment().is_none(),
+        "Expected a non-secret HTTPS or loopback operation endpoint"
+    );
+    Ok(())
+}
+
 impl GitHub {
     pub fn new() -> Result<Self> {
         let base =
             std::env::var("MAKEGHREPO_API_URL").unwrap_or_else(|_| "https://api.github.com".into());
-        let url = reqwest::Url::parse(&base)?;
-        ensure!(
-            url.scheme() == "https"
-                || (url.scheme() == "http" && url.host_str() == Some("127.0.0.1")),
-            "Expected HTTPS or a loopback fixture"
-        );
+        // The endpoint is a non-secret host-provided operation interface.
+        // Do not discover, read or manage credentials here.
+        validate_endpoint(&base)?;
         let client = Client::builder()
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(45))
             .redirect(reqwest::redirect::Policy::none())
             .build()?;
-        Ok(Self::with_client(&base, client))
+        Self::with_client(&base, client)
     }
 
-    pub fn with_client(base: &str, client: Client) -> Self {
-        Self {
+    pub fn with_client(base: &str, client: Client) -> Result<Self> {
+        validate_endpoint(base)?;
+        Ok(Self {
             base: base.trim_end_matches('/').to_string(),
             client,
-        }
+        })
     }
 
     fn send(
@@ -235,4 +248,24 @@ pub fn policies() -> [Value; 2] {
             {"type":"required_status_checks","parameters":{"strict_required_status_checks_policy":true,
             "required_status_checks":[{"context":"ci","integration_id":15368}]}}]}),
     ]
+}
+
+#[cfg(test)]
+mod endpoint_tests {
+    use super::validate_endpoint;
+
+    #[test]
+    fn endpoint_cannot_include_userinfo_or_other_secret_fields() {
+        for endpoint in ["https://example.invalid", "http://127.0.0.1:1234"] {
+            assert!(validate_endpoint(endpoint).is_ok());
+        }
+        for endpoint in [
+            "https://fixture:inert@example.invalid",
+            "https://example.invalid/?fixture=inert",
+            "https://example.invalid/#inert",
+            "http://example.invalid",
+        ] {
+            assert!(validate_endpoint(endpoint).is_err());
+        }
+    }
 }

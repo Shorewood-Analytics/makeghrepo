@@ -1,8 +1,10 @@
 # Install and update
 
-Install the Python/Copier distribution with uv. The native Rust binary is parked
-(see below). It needs Git and a GitHub CLI with a classic PAT (scopes in the
-README) for repository creation. Offline rendering needs no GitHub authentication. Selected
+Install the Python/Copier distribution with uv. Repository creation relies on
+the host's existing authorized Git and GitHub CLI operations; the native launcher
+uses the host-provided HTTP operation interface. Neither manages, reads or
+changes GitHub credentials. A failed remote operation aborts without attempting
+credential setup or recovery. Offline rendering needs no remote access. Selected
 language checks can additionally require their own toolchains.
 
 ## Python / Copier

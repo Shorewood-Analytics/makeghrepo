@@ -80,9 +80,10 @@ def check_env() -> dict[str, str]:
     the parent's environment used by gh. Normal uv workspace/config discovery
     and unrelated tool settings remain in effect; this is not a sandbox.
     """
+    # Filter names before looking up values; excluded values are never read.
     env = {
-        key: value
-        for key, value in os.environ.items()
+        key: os.environ[key]
+        for key in os.environ
         if not key.startswith(_SCRUBBED_PREFIXES) and key not in _SCRUBBED_NAMES
     }
     env["UV_NO_ENV_FILE"] = "1"

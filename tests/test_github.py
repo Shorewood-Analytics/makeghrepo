@@ -1,4 +1,5 @@
 import json
+import subprocess
 import threading
 import time
 from pathlib import Path
@@ -51,6 +52,39 @@ def calls(monkeypatch):
 
     monkeypatch.setattr(github, "gh", fake_gh)
     return recorded
+
+
+def test_non_repository_commands_never_reach_host(monkeypatch):
+    def prohibited(*args, **kwargs):
+        raise AssertionError("unexpected host operation")
+
+    monkeypatch.setattr(github.subprocess, "run", prohibited)
+    for args in (
+        ("auth", "login"),
+        ("auth", "token"),
+        ("auth", "refresh"),
+        ("auth", "logout"),
+        ("config", "set"),
+        (),
+    ):
+        with pytest.raises(github.GhError, match="Unsupported host operation"):
+            github.gh(*args)
+
+
+def test_failed_host_operation_does_not_replay_or_relay_diagnostics(monkeypatch):
+    calls = []
+
+    def denied(cmd, **kwargs):
+        calls.append((cmd, kwargs))
+        return subprocess.CompletedProcess(cmd, 4, "", "synthetic private detail")
+
+    monkeypatch.setattr(github.subprocess, "run", denied)
+    with pytest.raises(github.GhError, match="host operation failed") as caught:
+        github.current_user()
+    assert "synthetic private detail" not in str(caught.value)
+    assert len(calls) == 1
+    assert calls[0][0] == ["gh", "api", "user", "--jq", ".login"]
+    assert calls[0][1]["stdin"] == subprocess.DEVNULL
 
 
 def test_create_repo_adds_remote_without_pushing(calls, tmp_path):

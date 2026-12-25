@@ -34,7 +34,11 @@ class GitHub(BaseHTTPRequestHandler):
 
     def do_GET(self):
         api = self.server
+        api.reads.append(self.path)
         if self.path == "/user":
+            if api.user_status != 200:
+                self.reply({"message": "denied"}, api.user_status)
+                return
             self.reply({"login": "fixture"})
         elif self.path == CATALOG:
             self.reply({"encoding": "base64", "content": base64.encodebytes(api.bundle).decode()})
@@ -105,6 +109,13 @@ def exercise(binary, work, api):
     run("--export", "rust", work / "starter")
     bundle = (work / "starter/.makeghrepo-bundle.json").read_bytes()
     launch = ["launcher-test", "rust", "--remote-only"]
+    # A denied operation stops immediately; no retry, credential or repo writes.
+    for status in (401, 403):
+        api.user_status = status
+        api.reads.clear()
+        run(*launch, success=False)
+        assert api.reads == ["/user"] and not api.writes and not base.exists()
+    api.user_status = 200
     api.bundle = bundle + b"\n"
     failed = run(*launch, success=False)
     assert "mismatch" in failed.stderr.lower(), failed
@@ -147,6 +158,8 @@ def main():
         api.repo = None
         api.policies = []
         api.writes = Counter()
+        api.reads = []
+        api.user_status = 200
         thread = Thread(target=api.serve_forever)
         thread.start()
         try:

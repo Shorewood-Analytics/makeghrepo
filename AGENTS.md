@@ -3,6 +3,7 @@
 - Submit changes through pull requests. Never push directly or force-push to `main`.
 - Keep commits and PR descriptions free of generated-by banners and AI co-author trailers. Do not rewrite existing history to remove them.
 - Keep changes focused. Use the shared registry/templates.
+- GitHub access is entirely outside this tool. Never implement or invoke login, token acquisition, token reads, credential discovery, refresh, rotation, scope changes, credential-helper setup, or configuration repair. Use only the host's already-provisioned operation interface and abort on failures; no fallback. Do not inspect the user's credentials even for testing. Use synthetic fixtures only.
 - Run heavy compilation and generated-project checks in GitHub Actions, not on the Raspberry Pi development host. Regenerate golden snapshots; never hand-edit them.
 - Read `docs/roadmap.md` before extending the platform. Preserve its numbered requirements and distinguish implemented, unmerged, unverified and future work.
 - Stable Python lives in `src/makeghrepo` and the isolated experimental distribution in `beta`. Do not expose beta entrypoints from the stable distribution or replace an installed stable uv tool.

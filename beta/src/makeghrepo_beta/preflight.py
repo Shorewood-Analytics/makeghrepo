@@ -18,6 +18,7 @@ def gh_read(endpoint: str) -> object:
     # methods, headers, shell text or credential values from a saved plan.
     result = subprocess.run(
         ["gh", "api", "--hostname", "github.com", "--method", "GET", endpoint],
+        stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
         timeout=20,
@@ -25,7 +26,7 @@ def gh_read(endpoint: str) -> object:
     )
     if result.returncode:
         # Backend errors may include private URLs or authentication details.
-        raise RuntimeError("GitHub metadata unavailable; check gh authentication and connectivity")
+        raise RuntimeError("GitHub metadata request failed; aborting")
     if len(result.stdout) > 1_048_576:
         raise ValueError("GitHub metadata exceeded the response limit")
     return json.loads(result.stdout)
@@ -45,7 +46,7 @@ def inspect(plan: BootstrapPlan, read: Callable[[str], object] | None = None) ->
         try:
             return read(endpoint)
         except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
-            return None
+            raise RuntimeError("GitHub metadata request failed; aborting") from None
 
     user = query("user")
     login = None
