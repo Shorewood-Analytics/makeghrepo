@@ -1,3 +1,43 @@
+[% if shared_starter %]
+use std::io::{self, Write};
+use std::path::Path;
+use std::process::ExitCode;
+
+// Decode inputs only; the library dispatches the same recipes for every interface.
+fn main() -> ExitCode {
+    let mut args = std::env::args_os().skip(1);
+    let Some(command) = args.next() else {
+        eprintln!("Usage: [[ project_name ]] <command>");
+        return ExitCode::from(2);
+    };
+    if args.next().is_some() {
+        eprintln!("Unexpected arguments");
+        return ExitCode::from(2);
+    }
+    let Some(op) = command.to_str().and_then([[ package_name ]]::Operation::parse) else {
+        eprintln!("Unknown command");
+        return ExitCode::from(2);
+    };
+    // CLI uses the current project. Servers must supply a trusted configured path.
+    match [[ package_name ]]::invoke(op, Path::new("Justfile")) {
+        Ok(out) => {
+            if io::stdout().write_all(&out.stdout).is_err()
+                || io::stderr().write_all(&out.stderr).is_err()
+            {
+                return ExitCode::FAILURE;
+            }
+            match out.status.code().and_then(|code| u8::try_from(code).ok()) {
+                Some(code) => ExitCode::from(code),
+                None => ExitCode::FAILURE,
+            }
+        }
+        Err(err) => {
+            eprintln!("{err}");
+            ExitCode::FAILURE
+        }
+    }
+}
+[% else %]
 fn greeting() -> String {
     String::from("Hello from [[ project_name ]]!")
 }
@@ -15,3 +55,4 @@ mod tests {
         assert!(greeting().contains("[[ project_name ]]"));
     }
 }
+[% endif %]

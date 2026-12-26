@@ -1,3 +1,10 @@
+[% if shared_starter %]
+Closes #
+
+What changed and why?
+
+Verification and independent review evidence:
+[% else %]
 ## What
 
 <!-- One or two sentences: what does this change and why? -->
@@ -12,3 +19,4 @@ Closes #
 ## Notes
 
 <!-- Anything reviewers (human or AI) should know: risks, follow-ups, screenshots. -->
+[% endif %]

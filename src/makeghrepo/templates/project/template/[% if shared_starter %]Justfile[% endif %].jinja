@@ -1,0 +1,16 @@
+# Recipes use installed tools; no automatic installation or environment changes.
+default:
+    @just --list
+
+# The canonical runtime operation. CLI and future GUI/API adapters call this.
+ping:
+    @printf 'pong\n'
+
+# Checks are explicit developer actions.
+check:
+    cargo fmt --check
+    cargo clippy --all-targets -- -D warnings
+    cargo test
+    uv run --locked ruff check
+    uv run --locked pytest
+    shellcheck scripts/*.sh

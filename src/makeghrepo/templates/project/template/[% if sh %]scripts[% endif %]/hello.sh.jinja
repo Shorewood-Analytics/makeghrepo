@@ -1,4 +1,10 @@
+[% if shared_starter %]
+#!/bin/sh
+# Use the installed adapter; it delegates to the project's Justfile.
+exec [[ project_name ]] "$@"
+[% else %]
 #!/usr/bin/env bash
 set -euo pipefail
 
 echo "Hello from [[ project_name ]]!"
+[% endif %]

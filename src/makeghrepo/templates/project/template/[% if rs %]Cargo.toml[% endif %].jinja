@@ -7,6 +7,12 @@ description = [[ description | to_json(ensure_ascii=False) ]]
 license = "MIT"
 [% endif %]
 
+[% if shared_starter %]
+# Cargo's library is the single operation implementation; the binary is an adapter.
+[lib]
+name = "[[ package_name ]]"
+
+[% endif %]
 [dependencies]
 
 [lints.clippy]

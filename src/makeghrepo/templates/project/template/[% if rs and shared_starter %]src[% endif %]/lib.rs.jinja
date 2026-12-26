@@ -1,0 +1,45 @@
+use std::io;
+use std::path::Path;
+use std::process::{Command, Output};
+
+// Expose only declared operations; add recipe names here once per interface contract.
+macro_rules! operations {
+    ($($variant:ident => $name:literal),+ $(,)?) => {
+        #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+        pub enum Operation {
+            $($variant),+
+        }
+
+        impl Operation {
+            #[must_use]
+            pub fn parse(name: &str) -> Option<Self> {
+                match name {
+                    $($name => Some(Self::$variant),)+
+                    _ => None,
+                }
+            }
+
+            #[must_use]
+            pub const fn name(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $name,)+
+                }
+            }
+        }
+    };
+}
+
+operations!(Ping => "ping");
+
+// The Justfile is trusted application configuration, never an API input.
+/// # Errors
+/// Returns an I/O error if the recipe runner cannot start.
+pub fn invoke(operation: Operation, trusted_justfile: &Path) -> io::Result<Output> {
+    Command::new("just")
+        .arg("--one")
+        .arg("--justfile")
+        .arg(trusted_justfile)
+        .arg("--")
+        .arg(operation.name())
+        .output()
+}

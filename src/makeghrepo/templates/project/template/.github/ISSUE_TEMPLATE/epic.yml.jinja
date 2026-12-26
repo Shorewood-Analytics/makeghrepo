@@ -1,7 +1,9 @@
 name: Epic
 description: A large body of work broken into sub-issues
 labels: [epic]
+[% if not shared_starter %]
 title: "[Epic] "
+[% endif %]
 body:
   - type: textarea
     id: outcome

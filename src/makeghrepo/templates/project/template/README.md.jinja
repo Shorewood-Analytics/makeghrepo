@@ -1,3 +1,16 @@
+[% if shared_starter %]
+# [[ project_name ]]
+
+[[ description ]]
+
+From the project root: `just ping` or `cargo run -- ping` (prints `pong`).
+
+- `Justfile`: write each operation once here; CLI, shell and future GUI/API adapters share it.
+- Rust: expose recipe names through `src/lib.rs`. No separate implementation.
+- Python: library code under `src/[[ package_name ]]/` (uv, Python 3.15 default, 3.12+).
+
+`just --list` shows commands. Automatic release configuration is not implemented yet.
+[% else %]
 # [[ project_name ]]
 
 [[ description ]]
@@ -20,4 +33,5 @@ Other accounts must use a PR (merge, squash or rebase) with passing, up-to-date 
 [% endif %]
 [% else %]
 GitHub Actions is disabled and no ruleset is installed for this private repo on GitHub Free. Run checks locally. Agents still work on branches and open PRs (see `AGENTS.md`).
+[% endif %]
 [% endif %]

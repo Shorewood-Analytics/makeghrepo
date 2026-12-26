@@ -1,3 +1,11 @@
+[% if shared_starter %]
+# [[ project_name ]]
+
+- Agents use reviewed PRs, never the human owner's direct-push exception.
+- No secrets, private data, databases or agent scratch in Git.
+- Each operation lives in Justfile; Rust adapters expose declared recipes only.
+- Run `just check` before submitting work. No claim of review without evidence.
+[% else %]
 # [[ project_name ]]
 
 - Agents must work on a branch and open a PR (`gh pr create --fill`); never push directly to `main` or use the owner's bypass, even when authenticated as the owner.
@@ -23,3 +31,4 @@
 ```sh
 [% include '_checks.jinja' %]
 ```
+[% endif %]

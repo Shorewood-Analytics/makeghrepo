@@ -1,17 +1,26 @@
 name: CI
 
 on:
+[% if shared_starter %]
+  pull_request:
+    branches: [main]
+  merge_group:
+    types: [checks_requested]
+[% else %]
   push:
     branches: [main]
   pull_request:
   workflow_dispatch:
+[% endif %]
 
 permissions:
   contents: read
 
 concurrency:
+[% if not shared_starter %]
   # Only PR runs share a group. Every push/dispatch gets its own group so a
   # newer merge cannot replace a pending ci run that auto-release needs.
+[% endif %]
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 

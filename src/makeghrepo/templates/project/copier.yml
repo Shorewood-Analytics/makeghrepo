@@ -48,6 +48,9 @@ languages:
   type: yaml
   default: "[]"
 
+# Hosted starter is internal; legacy CLI choices remain unchanged.
+shared_starter: {type: bool, when: false, default: false}
+
 # Derived flags (not asked).
 py: {type: bool, when: false, default: "[[ 'python' in languages ]]"}
 rs: {type: bool, when: false, default: "[[ 'rust' in languages ]]"}
