@@ -2,7 +2,7 @@
 default:
     @just --list
 
-# The canonical runtime operation. CLI and future GUI/API adapters call this.
+# Predeclared operation; edit the recipe body only. All adapters call it.
 ping:
     @printf 'pong\n'
 

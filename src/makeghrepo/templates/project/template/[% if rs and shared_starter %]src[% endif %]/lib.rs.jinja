@@ -2,7 +2,7 @@ use std::io;
 use std::path::Path;
 use std::process::{Command, Output};
 
-// Expose only declared operations; add recipe names here once per interface contract.
+// Pre-generated operation registry; agents edit recipe bodies, not dispatch.
 macro_rules! operations {
     ($($variant:ident => $name:literal),+ $(,)?) => {
         #[derive(Clone, Copy, Debug, Eq, PartialEq)]
