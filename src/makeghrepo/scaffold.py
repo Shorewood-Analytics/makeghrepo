@@ -29,6 +29,12 @@ ALIASES = {alias: lang.id for lang in LANGS.values() for alias in lang.aliases}
 # itself is (e.g. an apt-installed rustc/cargo with no rustup components).
 CARGO_PLUGIN_SUBCOMMANDS = {"fmt", "clippy"}
 
+# Some macOS Command Line Tools ship the Swift Testing plugin outside SwiftPM's
+# default search path. Only use the system copy on that specific compiler error.
+_CLT_TESTING_PLUGIN = Path(
+    "/Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing/libTestingMacros.dylib"
+)
+
 # Local checks per language. Each is skipped if its tool isn't installed (CI still runs it).
 # postgres has none: its CI job applies the migrations to a real database.
 CHECKS: dict[str, tuple[tuple[str, ...], ...]] = {
@@ -213,10 +219,27 @@ def smoke_test(dest: Path, languages: list[str], log: Callable[[str], None]) -> 
             return f"  - skip {' '.join(cmd)} ({missing} not installed; CI will run it)"
         return None
 
-    def execute(cmd: tuple[str, ...]) -> None:
+    def execute(cmd: tuple[str, ...], report: Callable[[str], None]) -> None:
         """Run cmd for real (already past the skip checks). Raises RuntimeError."""
         run_cmd = run_cmd_for(cmd)
         result = subprocess.run(run_cmd, cwd=dest, capture_output=True, text=True, env=env)
+        if (
+            result.returncode != 0
+            and cmd == ("swift", "test")
+            and "plugin for module 'TestingMacros' not found" in result.stdout + result.stderr
+            and platform.system() == "Darwin"
+            and _CLT_TESTING_PLUGIN.is_file()
+        ):
+            run_cmd = (
+                *cmd,
+                "-Xswiftc",
+                "-plugin-path",
+                "-Xswiftc",
+                str(_CLT_TESTING_PLUGIN.parent),
+            )
+            report("  - SwiftPM could not find TestingMacros. Retrying with Command Line Tools.")
+            report("  $ " + " ".join(run_cmd))
+            result = subprocess.run(run_cmd, cwd=dest, capture_output=True, text=True, env=env)
         if result.returncode != 0:
             raise RuntimeError(f"failed: {' '.join(run_cmd)}\n{result.stdout}{result.stderr}")
 
@@ -226,7 +249,7 @@ def smoke_test(dest: Path, languages: list[str], log: Callable[[str], None]) -> 
             log(msg)
             continue
         log("  $ " + " ".join(run_cmd_for(cmd)))
-        execute(cmd)
+        execute(cmd, log)
 
     if not units:
         return
@@ -246,7 +269,7 @@ def smoke_test(dest: Path, languages: list[str], log: Callable[[str], None]) -> 
             run_cmd = run_cmd_for(cmd)
             lines.append("  $ " + " ".join(run_cmd))
             try:
-                execute(cmd)
+                execute(cmd, lines.append)
             except Exception as exc:  # any failure stops this unit and signals the rest
                 stop_event.set()
                 return lines, exc if isinstance(exc, RuntimeError) else RuntimeError(str(exc))

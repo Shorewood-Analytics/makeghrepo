@@ -114,6 +114,7 @@
     "templates/project/template/[% if sqlite %]sqlite[% endif %]/schema.sql",
     "templates/project/template/[% if swift %]Package.swift[% endif %].jinja",
     "templates/project/template/[% if swift %]Sources[% endif %]/[[ package_name ]]/[[ package_name ]].swift.jinja",
+    "templates/project/template/[% if swift %]Sources[% endif %]/[[ package_name ]]CLI/main.swift.jinja",
     "templates/project/template/[% if swift %][% if py %]SwiftTests[% else %]Tests[% endif %][% endif %]/[[ package_name ]]Tests/[[ package_name ]]Tests.swift.jinja",
     "templates/project/template/[% if ts %]src[% endif %]/index.ts.jinja",
     "templates/project/template/[% if ts %]test[% endif %]/index.test.ts.jinja",

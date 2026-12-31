@@ -206,6 +206,21 @@ def test_language_first_means_random_name(tmp_path, gh):
     assert created.name != "rust" and (created / "Cargo.toml").exists()
 
 
+@pytest.mark.parametrize("args", [["swift"], ["My Tool", "swift"], ["demo", "swift"]])
+def test_swift_bootstrap_commits_a_runnable_cli(tmp_path, gh, args):
+    result = runner.invoke(app, args, catch_exceptions=False)
+    assert result.exit_code == 0, result.output
+    (project,) = tmp_path.iterdir()
+    name = project.name
+    module = name.replace("-", "_")
+    assert f"swift run {name} --help" in result.output
+    assert gh["calls"][0][:3] == ("create", f"me/{name}", project)
+    assert f"Sources/{module}CLI/main.swift" in gitcli.out(project, "ls-files")
+    manifest = (project / "Package.swift").read_text()
+    assert f'.executable(name: "{name}", targets: ["{module}CLI"])' in manifest
+    assert f'.library(name: "{name}"' not in manifest
+
+
 def test_private(tmp_path, gh):
     result = runner.invoke(app, ["secret", "python", "--private"])
     assert result.exit_code == 0, result.output

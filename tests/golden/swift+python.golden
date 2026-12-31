@@ -271,7 +271,7 @@ jobs:
         run: gh release create "v$VERSION" dist/* --verify-tag --generate-notes
 
 ### END
-### FILE .github/workflows/ci.yml exec=0 bytes=2396 encoding=utf-8
+### FILE .github/workflows/ci.yml exec=0 bytes=2441 encoding=utf-8
 name: CI
 
 on:
@@ -332,6 +332,7 @@ jobs:
           persist-credentials: false
       - run: swift build
       - run: swift test
+      - run: swift run quiet-otter --version
 
   # The single required check in the branch ruleset. It passes only if every job above passed.
   ci:
@@ -610,7 +611,7 @@ postgres-data/
 3.14
 
 ### END
-### FILE AGENTS.md exec=0 bytes=787 encoding=utf-8
+### FILE AGENTS.md exec=0 bytes=822 encoding=utf-8
 # quiet-otter
 
 - Agents must work on a branch and open a PR (`gh pr create --fill`); never push directly to `main` or use the owner's bypass, even when authenticated as the owner.
@@ -623,7 +624,7 @@ postgres-data/
 
 ```sh
 uv run ruff format && uv run ruff check && uv run pytest && uv audit --preview-features audit-command
-swift build && swift test
+swift build && swift test && swift run quiet-otter --version
 ```
 
 ### END
@@ -631,27 +632,53 @@ swift build && swift test
 @AGENTS.md
 
 ### END
-### FILE Package.swift exec=0 bytes=356 encoding=utf-8
+### FILE Package.swift exec=0 bytes=643 encoding=utf-8
 // swift-tools-version: 6.0
 import PackageDescription
 
 let package = Package(
     name: "quiet_otter",
+    platforms: [.macOS(.v13)],
+    products: [
+        .library(name: "quiet_otterCore", targets: ["quiet_otter"]),
+        .executable(name: "quiet-otter", targets: ["quiet_otterCLI"])
+    ],
     targets: [
         .target(name: "quiet_otter"),
+        .executableTarget(name: "quiet_otterCLI", dependencies: ["quiet_otter"]),
         .testTarget(
             name: "quiet_otterTests",
-            dependencies: ["quiet_otter"]
-            , path: "SwiftTests"  // tests/ is Python's; macOS disks ignore case
+            dependencies: ["quiet_otter"],
+            path: "SwiftTests"  // Keep Python's tests/ separate on case-insensitive disks.
         )
     ]
 )
 
 ### END
-### FILE README.md exec=0 bytes=714 encoding=utf-8
+### FILE README.md exec=0 bytes=1313 encoding=utf-8
 # quiet-otter
 
 a test project
+
+## Swift CLI
+
+Use Swift 6 or later with Swift Package Manager. On a Mac, target macOS 13 or later.
+
+```sh
+swift run quiet-otter --help
+swift run quiet-otter greet Ada
+```
+
+For a standalone executable, run `swift build -c release` and copy
+`.build/release/quiet-otter` to a directory on your `PATH`.
+
+If Apple's Command Line Tools report a missing `TestingMacros` plugin, run
+the tests with the bundled plugin directory.
+
+```sh
+plugins=/Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing
+swift test -Xswiftc -plugin-path -Xswiftc "$plugins"
+```
 
 ## Checks
 
@@ -659,7 +686,7 @@ Run these before opening a PR. CI runs the same ones.
 
 ```sh
 uv run ruff format && uv run ruff check && uv run pytest && uv audit --preview-features audit-command
-swift build && swift test
+swift build && swift test && swift run quiet-otter --version
 ```
 
 The owner (`someone`) may push their own work directly to `main` without a PR or passing CI. CI still runs after a push; releases retain their CI gates. Force-push and deletion remain blocked for everyone.
@@ -675,18 +702,88 @@ Please report vulnerabilities privately via
 Do not open public issues for security problems.
 
 ### END
-### FILE Sources/quiet_otter/quiet_otter.swift exec=0 bytes=67 encoding=utf-8
+### FILE Sources/quiet_otter/quiet_otter.swift exec=0 bytes=1024 encoding=utf-8
+public let version = "dev"
+
 public func greeting() -> String {
     "Hello from quiet-otter!"
 }
 
+public let usage = """
+    usage: quiet-otter [greet [NAME]] | --version | --help
+
+    commands:
+      greet [NAME]   print a greeting (the default command)
+      --version, -V  print the version
+      --help, -h     print this help
+    """
+
+/// Run the command without the program name. Return exit status 2 for usage errors.
+public func run(_ arguments: [String]) -> (output: String, status: Int32) {
+    if arguments.count > (arguments.first == "greet" ? 2 : 1) {
+        return ("error: too many arguments\n\n\(usage)", 2)
+    }
+    switch arguments.first {
+    case nil, "greet":
+        let name = arguments.dropFirst().first
+        return (name.map { "Hello, \($0)!" } ?? greeting(), 0)
+    case "--version", "-V":
+        return ("quiet-otter \(version)", 0)
+    case "--help", "-h", "help":
+        return (usage, 0)
+    case let unknown?:
+        return ("error: unknown command '\(unknown)'\n\n\(usage)", 2)
+    }
+}
+
 ### END
-### FILE SwiftTests/quiet_otterTests/quiet_otterTests.swift exec=0 bytes=117 encoding=utf-8
+### FILE Sources/quiet_otterCLI/main.swift exec=0 bytes=249 encoding=utf-8
+import Foundation
+import `quiet_otter`
+
+let result = run(Array(CommandLine.arguments.dropFirst()))
+if result.status == 0 {
+    print(result.output)
+} else {
+    FileHandle.standardError.write(Data((result.output + "\n").utf8))
+}
+exit(result.status)
+
+### END
+### FILE SwiftTests/quiet_otterTests/quiet_otterTests.swift exec=0 bytes=908 encoding=utf-8
 import Testing
-@testable import quiet_otter
+@testable import `quiet_otter`
 
 @Test func greets() {
-    #expect(greeting().contains("quiet-otter"))
+    #expect(greeting() == "Hello from quiet-otter!")
+}
+
+@Test func defaultCommandGreets() {
+    #expect(run([]).output == greeting())
+    #expect(run(["greet"]).status == 0)
+}
+
+@Test func greetsByName() {
+    let result = run(["greet", "Ada"])
+    #expect(result.output == "Hello, Ada!")
+    #expect(result.status == 0)
+}
+
+@Test func versionAndHelpSucceed() {
+    #expect(run(["--version"]).output.hasPrefix("quiet-otter "))
+    #expect(run(["--help"]).output == usage)
+    #expect(run(["-h"]).status == 0)
+}
+
+@Test func unknownCommandIsAUsageError() {
+    let result = run(["frobnicate"])
+    #expect(result.status == 2)
+    #expect(result.output.contains("unknown command 'frobnicate'"))
+}
+
+@Test func rejectsExtraArguments() {
+    #expect(run(["greet", "Ada", "Bob"]).status == 2)
+    #expect(run(["--version", "extra"]).status == 2)
 }
 
 ### END
