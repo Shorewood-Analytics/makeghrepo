@@ -39,6 +39,7 @@ url="git+file://$temp/source@v0.1.0"
 expect_measure uvx --isolated --from "$url" "$name"
 uv tool install "$url"
 expect_measure "$UV_TOOL_BIN_DIR/$name"
+echo "Confirm rejection of a damaged checksum"
 printf 'broken\n' > "dist/$artifact.sha256"
 if sh install.sh --run --version; then echo "Unverified binary executed" >&2; exit 1; fi
 (cd dist && shasum -a 256 "$artifact" > "$artifact.sha256")

@@ -44,6 +44,7 @@ case "$1" in
     if [ "$os-$cpu" = Linux-x86_64 ]; then
       cp install.sh compose.yaml web/runtime-v0.1.0.js dist/
       cp target/wasm32-unknown-unknown/release/workflow_core.wasm dist/core.wasm
+      uv python install --no-bin "$(cat .python-version)"
       uv build --wheel
       uvx --from rust-just==1.60.0 just --list
       uvx --from playwright==1.56.0 playwright install --with-deps webkit
