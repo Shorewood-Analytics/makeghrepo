@@ -1,5 +1,6 @@
 """Guard staged bytes, CI files, text budgets and opt-in staged-only agent commits."""
 
+import base64
 import json
 import os
 import re
@@ -11,8 +12,8 @@ from pathlib import Path
 POLICY = json.loads(Path(".makeghrepo/policy.json").read_text())
 SENSITIVE = re.compile(
     rb"(?i)-----BEGIN (?:RSA |EC |OPENSSH |ENCRYPTED )?PRIVATE KEY-----|github_pat_[a-z0-9_]{20,}|gh[pousr]_[a-z0-9]{20,}|"
-    rb"AKIA[A-Z0-9]{16}|(?:password|api[_-]?key|secret)\s*[:=]\s*['\"][^'\"\s]{12,}['\"]|"
-    rb"[\w.+-]+@(?![\w.-]*\.invalid\b)[\w.-]+\.[a-z]{2,}\b|"
+    rb"(?-i:AKIA[A-Z0-9]{16})|(?:password|api[_-]?key|secret)\s*[:=]\s*['\"][^'\"\s]{12,}['\"]|"
+    rb"[\w.+-]{1,64}@(?![\w.-]{1,253}\.invalid\b)[\w.-]{1,253}\.[a-z]{2,}\b|"
     rb"(?<!\d)\d{3}-\d{2}-\d{4}(?!\d)"
 )
 FORBIDDEN = re.compile(
@@ -41,9 +42,21 @@ def scan(staged):
         entry = git("ls-files", "--stage", "-z", "--", b":(literal)" + name)
         if entry.split(b" ", 1)[0] not in (b"100644", b"100755"):
             raise SystemExit("Only regular files are permitted")
-        content = git("show", b":" + name)
-        if len(content) > 1_000_000 or b"\0" in content or SENSITIVE.search(content):
-            raise SystemExit("Remove large, binary or sensitive data from the index")
+        content = git("cat-file", "blob", entry.split(b" ", 2)[1])
+        if len(content) > 1_000_000 or b"\0" in content:
+            raise SystemExit("Remove large or binary files from the index")
+        if name == b"web/runtime-v0.1.0.js":
+            # Inspect the actual bytes, not random sequences in their Base64 encoding.
+            adapter = git("cat-file", "blob", ":clients/runtime.js")
+            match = re.search(rb'atob\("([A-Za-z0-9+/=]+)"\)', content)
+            if not match or content != adapter.replace(b"__WASM_BYTES__", match[1]):
+                raise SystemExit("Expected the generated browser adapter")
+            module = base64.b64decode(match[1], validate=True)
+            if not module.startswith(b"\0asm\1\0\0\0") or SENSITIVE.search(module):
+                raise SystemExit("Invalid or sensitive data in the embedded WASM module")
+            content = adapter
+        if SENSITIVE.search(content):
+            raise SystemExit("Remove sensitive data from the staged text")
 
 
 def metadata():

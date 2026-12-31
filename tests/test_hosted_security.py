@@ -206,3 +206,33 @@ def test_disabled_service_cannot_touch_the_network(monkeypatch):
     monkeypatch.setattr(sys, "argv", ["serve.py", "--apply"])
     with pytest.raises(SystemExit, match="zero-cost"):
         service.main()
+
+
+@pytest.mark.parametrize("context", ["source", "module", "metadata", "reference"])
+def test_real_scanner_rejects_hidden_content(job, context, monkeypatch, capsys):
+    root = Path(os.environ["CLOUD_FIXTURE"]) / "public"
+    monkeypatch.chdir(root)
+    control = module("public/scripts/policy.py")
+    sensitive = b"fixture-" + b"person" + b"@example.test"
+    adapter = Path("clients/runtime.js").read_bytes()
+    module_bytes = b"\x00asm\x01\x00\x00\x00" + sensitive
+    wrapped = adapter.replace(b"__WASM_BYTES__", base64.b64encode(module_bytes))
+
+    def index(*args):
+        if args[0] == "diff":
+            return b"web/runtime-v0.1.0.js\0" if context == "module" else b"src/work.rs\0"
+        if args[0] == "ls-files":
+            return b"100644 abc 0\tname\0"
+        if args[-1] == ":clients/runtime.js":
+            return adapter
+        return wrapped if context == "module" else sensitive
+
+    monkeypatch.setattr(control, "git", index)
+    with pytest.raises(SystemExit) as caught:
+        if context == "metadata":
+            control.check(sensitive.decode(), "metadata")
+        elif context == "reference":
+            control.check("x" * 101, "ref")
+        else:
+            control.scan(True)
+    assert sensitive.decode() not in str(caught.value) + str(capsys.readouterr())
