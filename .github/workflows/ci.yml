@@ -309,9 +309,49 @@ jobs:
   # The single required check in the branch ruleset ("ci"): passes only if every job above passed.
   ci:
     name: ci
+    permissions:
+      actions: read
     if: always()
     needs: [test, plan, templates, actionlint, cloud-library, distribution, beta-assets, artifact-download-contract, release-inventory-contract, one-open-pr-tests]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - run: test "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped') }}" = false
+      # A cancelled matrix child can leave needs.*.result green (run 52966882008).
+      # Check the individual jobs, including reusable workflows, without a checkout.
+      - name: Require every job in this attempt to pass
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: python
+        run: |
+          import json
+          import os
+          import subprocess
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          run = os.environ["GITHUB_RUN_ID"]
+          attempt = int(os.environ["GITHUB_RUN_ATTEMPT"])
+          url = f"repos/{repo}/actions/runs/{run}/attempts/{attempt}/jobs"
+          jobs = {}
+          page = 1
+          while True:
+              data = json.loads(subprocess.check_output(
+                  ["gh", "api", f"{url}?per_page=100&page={page}"]
+              ))
+              for job in data["jobs"]:
+                  if job["id"] in jobs or job["run_attempt"] != attempt:
+                      raise SystemExit("Inconsistent CI job inventory")
+                  jobs[job["id"]] = job
+              if len(jobs) == data["total_count"]:
+                  break
+              if not data["jobs"] or len(jobs) > data["total_count"]:
+                  raise SystemExit("Incomplete CI job inventory")
+              page += 1
+
+          others = [job for job in jobs.values() if job["name"] != "ci"]
+          if not others or len(others) != len(jobs) - 1:
+              raise SystemExit("Expected one ci aggregate and its prerequisites")
+          for job in others:
+              if job["status"] != "completed" or job["conclusion"] != "success":
+                  raise SystemExit(f"CI job {job['id']} did not pass: {job['conclusion']}")
+          print(f"Verified {len(others)} successful jobs in attempt {attempt}")
