@@ -34,26 +34,33 @@ def generator() -> str:
     return validate_slug(info["full_name"])
 
 
-def collection(slug: str) -> dict:
+def _public_collection(slug: str) -> dict:
     info = api.request(f"repos/{validate_slug(slug)}")
     require(
         info["full_name"].lower() == slug.lower()
         and info["visibility"] == "public"
-        and info["permissions"].get("push")
         and info["default_branch"] == "main"
         and (slug.lower() != DEFAULT.lower() or info["id"] == GENERATOR_ID),
-        "Expected a public collection with workflow dispatch permission on main",
+        "Expected the named public collection with default branch main",
     )
+    return info
+
+
+def collection(slug: str) -> dict:
+    info = _public_collection(slug)
+    require(info["permissions"].get("push"), "Need workflow dispatch permission on the collection")
     workflow = api.request(f"repos/{slug}/actions/workflows/catalog.yml")
     require(workflow["state"] == "active", "The collection workflow is disabled")
     return info
 
 
 def read(slug: str) -> dict:
-    validate_slug(slug)
+    _public_collection(slug)
     catalog = api.content(slug, "catalog.json", BRANCH)
     require(
-        catalog["schema_version"] == 1 and isinstance(catalog["resources"], dict),
+        set(catalog) == {"schema_version", "resources"}
+        and catalog["schema_version"] == 1
+        and isinstance(catalog["resources"], dict),
         "Unsupported collection schema",
     )
     for key, entry in catalog["resources"].items():

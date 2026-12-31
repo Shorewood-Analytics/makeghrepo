@@ -15,7 +15,11 @@ private_repo=$(gh api --hostname github.com "repositories/$companion" --jq 'sele
 test "$private_repo" = "$source_repo-private"
 test "$(gh api --hostname github.com "repos/$private_repo/actions/permissions" --jq .enabled)" = false
 actor=$(gh api --hostname github.com user --jq .id)
-test "$(gh api --hostname github.com "repos/$source_repo/environments/workflow-control" --jq '[.protection_rules[] | select(.type == "required_reviewers") | .reviewers[] | select(.type == "User") | .reviewer.id] | if length == 1 then .[0] else 0 end')" = "$actor"
+test "$(gh api --hostname github.com "repos/$source_repo/branches/main" --jq .protected)" = true
+test "$(gh api --hostname github.com "repos/$source_repo/environments/workflow-control" --jq '
+  select(.deployment_branch_policy == {protected_branches:false,custom_branch_policies:true}) |
+  [.protection_rules[] | select(.type == "required_reviewers") | .reviewers[]] |
+  if length == 1 and .[0].type == "User" then .[0].reviewer.id else 0 end')" = "$actor"
 test "$(gh api --hostname github.com "repos/$source_repo/environments/workflow-control/deployment-branch-policies" --jq '[.branch_policies[] | [.name,.type]] == [["main","branch"]]')" = true
 printf '%s' "$companion" | gh secret set MGH_COMPANION_ID --repo "github.com/$source_repo" --env workflow-control
 for field in MGH_APP_ID MGH_APP_INSTALLATION MGH_APP_KEY; do

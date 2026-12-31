@@ -409,9 +409,14 @@ def respond(state, path, method="GET", body=None, *, binary=False):
 
 if __name__ == "__main__":
     import os
+    import stat
     import sys
     from pathlib import Path
 
+    # The shim implements a subprocess protocol. Never send fixture records to
+    # a terminal, test log or file when it is started outside the harness.
+    if not stat.S_ISFIFO(os.fstat(sys.stdout.fileno()).st_mode):
+        raise SystemExit("The GitHub fixture requires a captured response pipe")
     args = sys.argv[1:]
     assert args[:3] == ["api", "--hostname", "github.com"]
     pos = args.index("-X")
@@ -424,7 +429,7 @@ if __name__ == "__main__":
         if isinstance(response, bytes):
             sys.stdout.buffer.write(response)
         else:
-            print(json.dumps(response))
+            json.dump(response, sys.stdout)
     except ResponseError as exc:
         print(f"gh: synthetic unprintable-diagnostic (HTTP {exc.args[0]})", file=sys.stderr)
         raise SystemExit(1) from None

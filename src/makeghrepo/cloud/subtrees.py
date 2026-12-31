@@ -107,6 +107,16 @@ def integrate(root: Path, source: Path, slug: str, repo_id: int, revision: str) 
     finally:
         placeholder.rmdir()
     if not old or split != old["split"]:
+        if old:
+            # A squash *pull* copies commit subjects into its public provenance
+            # message, even if a later commit removed sensitive source text.
+            prior = sha(old["split"])
+            git(source, "merge-base", "--is-ancestor", prior, split)
+            subjects = git(source, "log", "--format=%s", f"{prior}..{split}")
+            require(
+                not contract.SENSITIVE.search(subjects),
+                "Sensitive commit metadata in library history. Registration stopped.",
+            )
         git(source, "update-ref", "refs/heads/export", split)
         git(
             root,

@@ -82,6 +82,19 @@ def test_subtree_add_pull_and_exact_idempotent_refresh(histories):
     assert (root / "libraries/8/src/lib.rs").read_text() == "// human edit"
 
 
+def test_squash_pull_does_not_publish_sensitive_commit_subjects(histories):
+    root, remote, source, update = histories
+    first = update("Initial")
+    assert integrate(root, source, "org/sample", 8, first)
+    before = git(root, "rev-parse", "HEAD")
+    (remote / "library/src/lib.rs").write_text("// Safe new content")
+    revision = update("Unrelated reference op://private-vault")
+    with pytest.raises(api.Blocked, match="Sensitive commit metadata"):
+        integrate(root, source, "org/sample", 8, revision)
+    assert git(root, "rev-parse", "HEAD") == before
+    assert "private-vault" not in git(root, "log", "--format=%B")
+
+
 @pytest.mark.parametrize("bad", ["symlink", "private", "config", "descriptor", "executable"])
 def test_reject_unsafe_subtree_without_modifying_the_collection(histories, bad):
     root, remote, source, update = histories
@@ -145,3 +158,38 @@ def test_contract_is_strict_in_both_directions(invalid):
         contract.check_object(invalid, cap["inputSchema"])
     with pytest.raises(api.Blocked):
         contract.check_object({"characters": True, "words": -1}, cap["outputSchema"])
+
+
+@pytest.mark.parametrize("change", ["secret", "trigger", "description", "length", "metadata"])
+def test_descriptor_cannot_smuggle_configuration_in_nested_fields(change):
+    resource = descriptor(8, "sample")
+    cap = resource["capabilities"][0]
+    if change == "secret":
+        cap["description"] = "op://private/reference"
+    elif change == "trigger":
+        cap["schedule"]["trigger"] = {"host": "example.invalid"}
+    elif change == "description":
+        cap["description"] = {"metadata": "private"}
+    elif change == "length":
+        cap["inputSchema"]["properties"]["text"]["maxLength"] = -1
+    else:
+        cap["inputSchema"]["properties"]["text"]["minimum"] = {"host": "example.invalid"}
+    with pytest.raises(api.Blocked):
+        contract.validate(resource, 8, "sample")
+
+
+@pytest.mark.parametrize("change", [{"visibility": "private"}, {"id": 1}, {"full_name": "a/b"}])
+def test_catalog_read_checks_public_identity_before_fetching_data(monkeypatch, change):
+    def respond(path):
+        assert path == "repos/" + catalog.DEFAULT
+        return {
+            "id": catalog.GENERATOR_ID,
+            "full_name": catalog.DEFAULT,
+            "visibility": "public",
+            "default_branch": "main",
+            **change,
+        }
+
+    monkeypatch.setattr(api, "request", respond)
+    with pytest.raises(api.Blocked, match="public collection"):
+        catalog.read(catalog.DEFAULT)

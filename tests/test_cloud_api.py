@@ -3,12 +3,26 @@
 import hashlib
 import json
 import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 from cloud_github import zipped
 
 from makeghrepo.cloud import api
 from makeghrepo.cloud.state import receipt
+
+
+def test_recording_github_cli_refuses_uncaptured_responses(tmp_path):
+    sink = tmp_path / "log"
+    with sink.open("wb") as stream:
+        result = subprocess.run(
+            [sys.executable, str(Path(__file__).with_name("cloud_github.py"))],
+            stdout=stream,
+            stderr=subprocess.PIPE,
+        )
+    assert result.returncode != 0 and b"captured response pipe" in result.stderr
+    assert sink.read_bytes() == b""
 
 
 def test_transport_only_passes_request_on_stdin_and_never_echoes_gh_diagnostics(monkeypatch):

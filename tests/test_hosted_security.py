@@ -4,6 +4,8 @@ import base64
 import importlib.util
 import json
 import os
+import re
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -206,6 +208,34 @@ def test_disabled_service_cannot_touch_the_network(monkeypatch):
     monkeypatch.setattr(sys, "argv", ["serve.py", "--apply"])
     with pytest.raises(SystemExit, match="zero-cost"):
         service.main()
+
+
+def test_secret_registration_requires_only_the_verified_admin():
+    script = (Path(os.environ["CLOUD_FIXTURE"]) / "companion/ops/register.sh").read_text()
+    query = re.search(r"/environments/workflow-control\" --jq '([^']+)'", script)[1]
+    admin = {"type": "User", "reviewer": {"id": 9}}
+    team = {"type": "Team", "reviewer": {"id": 88}}
+
+    def reviewer(reviewers, restricted=True):
+        environment = {
+            "deployment_branch_policy": {
+                "protected_branches": False,
+                "custom_branch_policies": restricted,
+            },
+            "protection_rules": [{"type": "required_reviewers", "reviewers": reviewers}],
+        }
+        return subprocess.run(
+            ["jq", "-r", query],
+            input=json.dumps(environment),
+            capture_output=True,
+            check=True,
+            text=True,
+        ).stdout.strip()
+
+    assert reviewer([admin]) == "9"
+    assert reviewer([admin, team]) == reviewer([team]) == reviewer([]) == "0"
+    assert not reviewer([admin], restricted=False)
+    assert script.index("/branches/main") < script.index("gh secret set")
 
 
 @pytest.mark.parametrize("context", ["source", "module", "metadata", "reference"])

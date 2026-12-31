@@ -46,9 +46,7 @@ def check(binary):
                 timeout=90,
             )
             if bool(proc.returncode) != failed or "unprintable-diagnostic" in proc.stderr:
-                raise RuntimeError(
-                    f"Unexpected status {proc.returncode}: {proc.stdout}{proc.stderr}"
-                )
+                raise RuntimeError(f"Unexpected installed command status {proc.returncode}")
             return proc.stdout
 
         call("quiet-otter", "--dry-run")
