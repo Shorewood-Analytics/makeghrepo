@@ -188,8 +188,11 @@ def _create(plan: Plan, owner: dict, target: str, state: Receipt, log: Callable)
             api.request(permissions)["enabled"] is True,
             "Public Actions unavailable. Check the repository policy.",
         )
-        if not saved.get("published"):
-            features = ("secret_scanning", "secret_scanning_push_protection")
+        features = ("secret_scanning", "secret_scanning_push_protection")
+        if any(
+            info.get("security_and_analysis", {}).get(field, {}).get("status") != "enabled"
+            for field in features
+        ):
             api.request(
                 root,
                 "PATCH",
@@ -327,6 +330,7 @@ def _execute(plan, state, user, owner, generator, log):
             president=number(user["id"]) if plan.president else None,
             log=log,
         )
+        policy.public_security(plan.repo, log)
         policy.environment(plan.repo, number(user["id"]), state, log)
     if not state.get("project"):
         policy.project(targets[plan.repo], log)

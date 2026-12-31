@@ -109,6 +109,7 @@ def setup():
         "catalog": {"schema_version": 1, "resources": {}},
         "template": starter(),
         "actions": {},
+        "security": [],
         "policies": [],
         "commits": {},
         "heads": {},
@@ -170,6 +171,7 @@ def respond(state, path, method="GET", body=None, *, binary=False):
                 "title": variables["title"],
                 "id": "P7",
                 "closed": False,
+                "public": state.get("public_board", False),
                 "views": {"nodes": []},
             }
             state["projects"].append(project)
@@ -223,6 +225,19 @@ def respond(state, path, method="GET", body=None, *, binary=False):
             "user": {"id": 31, "login": rest.split("/")[1]},
             "permission": state.get("permission", "write"),
         }
+    if rest in {
+        "vulnerability-alerts",
+        "automated-security-fixes",
+        "private-vulnerability-reporting",
+    }:
+        assert not state["repos"][slug]["private"]
+        if method == "PUT":
+            assert rest not in state["security"]
+            state["security"].append(rest)
+            return None
+        if rest not in state["security"]:
+            raise ResponseError(404)
+        return None if rest == "vulnerability-alerts" else {"enabled": True}
     if rest == "actions/permissions":
         if method == "PUT":
             assert body == {"enabled": False} and state["repos"][slug]["private"]
@@ -373,7 +388,7 @@ def respond(state, path, method="GET", body=None, *, binary=False):
         blob = (
             zipped("tree.json", state["template"])
             if name == "template"
-            else zipped("result.json", {"characters": 5, "words": 2})
+            else zipped("result.json", state.get("result", {"characters": 5, "words": 2}))
         )
         if binary:
             return blob

@@ -149,6 +149,11 @@ def test_provision_and_verified_private_join(tmp_path, cloud, choice):
     assert cloud["actions"] == {PUBLIC: True, PRIVATE: False}
     assert len(cloud["projects"]) == len(cloud["issues"]) == len(cloud["items"]) == 1
     assert cloud["policies"] == [{"name": "main", "type": "branch"}]
+    assert cloud["security"] == [
+        "vulnerability-alerts",
+        "automated-security-fixes",
+        "private-vulnerability-reporting",
+    ]
     history, gate = cloud["rules"]
     assert history["bypass_actors"] == gate["bypass_actors"] == []
     assert [rule["type"] for rule in gate["rules"]] == [
@@ -177,7 +182,7 @@ def test_private_only_has_no_actions_or_public_metadata(cloud):
     assert cloud["actions"] == {PUBLIC: False}
     assert not any(path.lower().startswith(".github/workflows/") for path in cloud["trees"][PUBLIC])
     assert cloud["projects"] and cloud["issues"]
-    assert not cloud["rules"] and not cloud["policies"]
+    assert not cloud["rules"] and not cloud["policies"] and not cloud["security"]
     (run,) = cloud["runs"].values()
     assert run["repository"]["full_name"] == GENERATOR
     assert set(run["inputs"]) == {"request"}
@@ -382,3 +387,11 @@ def test_another_org_owner_cannot_self_designate_as_president(cloud):
         "MAKEGHREPO_PRESIDENT_ID" in call("sample", "--president", "tester", success=False).output
     )
     assert not cloud["repos"]
+
+
+def test_private_project_must_be_verified_before_adding_an_issue(cloud):
+    cloud["public_board"] = True
+    result = call("sample", "--private", success=False)
+    assert "private Project" in result.output
+    assert "sample" not in cloud["projects"][0]["title"]
+    assert not cloud["issues"] and not cloud["items"]

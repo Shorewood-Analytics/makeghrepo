@@ -36,8 +36,8 @@ the target-specific API writes. Its only persistent launch data is a private
    Git Data API commits and non-forced fast-forwards. Check the private mapping
    before publishing the public source. A different initial tree or head blocks
    progress. GitHub is the only remote destination.
-4. Verify the new rulesets, public environment, linked Project board and starter
-   issue. For private-only sources, use only the available policy, board and issue.
+4. Verify the new rulesets, Dependabot alerts and security updates, private
+   vulnerability reporting, public environment, linked Project board and starter issue. For private-only sources, use only the available policy, board and issue.
 5. Dispatch the public verification workflow and follow the exact run. Step
    failures, skipped required work and changed revisions block registration.
 6. Dispatch the collection workflow. Verify its published catalog entry by ID and

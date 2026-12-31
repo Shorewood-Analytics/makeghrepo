@@ -36,6 +36,32 @@ def _covers(actual, required) -> bool:
     return type(actual) is type(required) and actual == required
 
 
+def public_security(repo: str, log: Callable) -> None:
+    """Preserve the public security defaults without activating any private feature."""
+    for name in (
+        "vulnerability-alerts",
+        "automated-security-fixes",
+        "private-vulnerability-reporting",
+    ):
+        path = f"repos/{repo}/{name}"
+        try:
+            result = api.request(path)
+        except api.APIError as error:
+            if error.status != 404:
+                raise
+            result = {"enabled": False}
+        # Alerts return 204 when active. The other endpoints return a JSON status.
+        if result is not None and result.get("enabled") is not True:
+            api.request(path, "PUT")
+            result = api.request(path)
+        api.require(
+            (result is None and name == "vulnerability-alerts")
+            or (result and result.get("enabled") is True and not result.get("paused")),
+            f"Could not verify {name}. Check repository security settings.",
+        )
+    log("Verified Dependabot alerts, security updates and private vulnerability reporting")
+
+
 def protect(repo: str, *, organization: bool, president: int | None, log: Callable) -> None:
     history = ruleset_body()
     gate = review_ruleset_body(president)
@@ -122,7 +148,7 @@ query Linked($owner:String!, $name:String!) {
   repository(owner:$owner, name:$name) {
     projectsV2(first:100) {
       pageInfo { hasNextPage }
-      nodes { id number title closed views(first:50) { nodes { number layout } } }
+      nodes { id number title closed public views(first:50) { nodes { number layout } } }
     }
   }
 }
@@ -145,7 +171,7 @@ def project(repo: dict, log: Callable) -> None:
     """Link one board and one seed issue. Never adopt a same-title owner-wide project."""
     owner = repo["owner"]
     login, name = repo["full_name"].split("/")
-    title = f"{name} · workflow #{repo['id']}"
+    title = "Workflow" if repo["private"] else f"{name} · workflow #{repo['id']}"
 
     def linked():
         page = api.graphql(PROJECTS, owner=login, name=name)["repository"]["projectsV2"]
@@ -162,6 +188,10 @@ def project(repo: dict, log: Callable) -> None:
         board = linked()
         api.require(board and created["id"] == board["id"], "Could not verify the linked Project")
     api.require(not board["closed"], "The bootstrap Project was closed. Left intact.")
+    api.require(
+        not repo["private"] or board["public"] is False,
+        "A private source needs a private Project. No issue was linked.",
+    )
     org = owner["type"] == "Organization"
     scope = f"orgs/{login}" if org else f"users/{api.number(owner['id'])}"
     area = "orgs" if org else "users"
