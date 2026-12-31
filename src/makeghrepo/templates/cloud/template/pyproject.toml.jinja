@@ -1,0 +1,19 @@
+[build-system]
+requires = ["hatchling==1.32.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "[[ project_name ]]"
+version = "0.1.0"
+requires-python = ">=3.10"
+dependencies = []
+classifiers = ["Private :: Do Not Upload"]
+
+[project.scripts]
+"[[ project_name ]]" = "workflow_entry:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/workflow_entry"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"install.sh" = "workflow_entry/install.sh"

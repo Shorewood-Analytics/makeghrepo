@@ -1,0 +1,25 @@
+_subdirectory: template
+_templates_suffix: .jinja
+_envops:
+  block_start_string: "[%"
+  block_end_string: "%]"
+  variable_start_string: "[[ "
+  variable_end_string: " ]]"
+  comment_start_string: "[#"
+  comment_end_string: "#]"
+  keep_trailing_newline: true
+  trim_blocks: true
+  lstrip_blocks: true
+project_name:
+  type: str
+github_owner:
+  type: str
+repository_id:
+  type: int
+source_id:
+  type: int
+project_license:
+  type: str
+  choices: ["none", "MIT"]
+languages:
+  type: yaml

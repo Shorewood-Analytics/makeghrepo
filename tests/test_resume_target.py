@@ -2,43 +2,31 @@ import gitcli
 import pytest
 from typer.testing import CliRunner
 
-from makeghrepo import github, gitops, scaffold
+from makeghrepo import gitops
 from makeghrepo.cli import app
 
 
-@pytest.mark.parametrize("changed", ["owner", "name", "origin", "pushurl"])
-def test_resume_refuses_a_different_target(tmp_path, monkeypatch, changed):
-    dest = tmp_path / "sample"
-    gitops.init(dest)
-    gitops.write_marker(dest, {
-        "schema": 1, "owner": "me", "name": "sample", "private": True, "languages": [],
-    })  # fmt: skip
-    gitcli.git(dest, "remote", "add", "origin", "https://github.com/me/sample.git")
-    owner = "me"
-    name = "sample"
+@pytest.mark.parametrize("changed", ["owner", "name", "id", "private", "default_branch"])
+def test_resume_refuses_a_different_target(cloud, changed):
+    args = ["sample", "--owner", "acme"]
+    cloud["lose_patch"] = True
+    runner = CliRunner()
+    assert runner.invoke(app, args).exit_code == 1
     if changed == "owner":
-        owner = "someone-else"
-    elif changed == "name":
-        name = "renamed"
-        dest.rename(tmp_path / name)
-    elif changed == "origin":
-        gitcli.git(dest, "remote", "set-url", "origin", "https://github.com/other/public.git")
+        cloud["repos"]["acme/sample"]["owner"]["id"] = 900
     else:
-        gitcli.git(dest, "config", "remote.origin.pushurl", "https://github.com/other/public.git")
-
-    monkeypatch.setenv("MAKEGHREPO_DIR", str(tmp_path))
-    monkeypatch.setattr(github, "current_user", lambda: owner)
-    monkeypatch.setattr(github, "repo_exists", lambda _: True)
-    reached = []
-    monkeypatch.setattr(scaffold, "smoke_test", lambda *a: reached.append("checks"))
-    monkeypatch.setattr(gitops, "commit_all", lambda *a: reached.append("commit"))
-    monkeypatch.setattr(github, "is_private", lambda _: True)
-    monkeypatch.setattr(gitops, "remote_has_main", lambda _: False)
-    monkeypatch.setattr(github, "configure_all", lambda *a, **kw: reached.append("configure") or [])
-    result = CliRunner().invoke(app, [name])
+        field = "full_name" if changed == "name" else changed
+        cloud["repos"]["acme/sample"][field] = {
+            "full_name": "other/sample",
+            "id": 900,
+            "private": True,
+            "default_branch": "changed",
+        }[field]
+    cloud["events"].clear()
+    result = runner.invoke(app, args)
     assert result.exit_code == 1, result.output
-    assert "does not match" in result.output
-    assert reached == []
+    assert "changed" in result.output
+    assert all(method == "GET" for method, _ in cloud["events"])
 
 
 @pytest.mark.parametrize(

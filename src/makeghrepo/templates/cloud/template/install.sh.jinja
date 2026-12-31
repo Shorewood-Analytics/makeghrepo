@@ -1,0 +1,73 @@
+#!/bin/sh
+# Run only after the complete file has arrived, including when piped to sh.
+install_workflow() (
+    set -eu
+    umask 077
+    name='[[ project_name ]]'
+    tag=v0.1.0
+    base="https://github.com/[[ github_owner ]]/$name/releases/download/$tag"
+    os=$(uname -s)
+    case $(uname -m) in
+        x86_64|amd64) cpu=x86_64 ;;
+        aarch64|arm64) cpu=arm64 ;;
+        *) echo 'Unsupported CPU' >&2; exit 1 ;;
+    esac
+    case "$os-$cpu" in
+        Linux-x86_64|Linux-arm64|Darwin-arm64) ;;
+        *) echo "Unsupported release target $os-$cpu" >&2; exit 1 ;;
+    esac
+    temp=$(mktemp -d)
+    trap 'rm -rf "$temp"' EXIT
+    trap 'exit 1' HUP INT TERM
+    fetch() {
+        file=$1
+        curl --proto '=https' --proto-redir '=https' -fsSL "$base/$file" -o "$temp/$file"
+        curl --proto '=https' --proto-redir '=https' -fsSL "$base/$file.sha256" -o "$temp/hash"
+        expected=$(awk -v name="$file" 'NR == 1 && NF == 2 && $2 == name {print $1}' "$temp/hash")
+        test "${#expected}" = 64 || { echo 'Invalid release checksum' >&2; exit 1; }
+        if [ -n "${WORKFLOW_SHA256:-}" ] && [ "$file" != compose.yaml ]; then
+            test "$expected" = "$WORKFLOW_SHA256" || { echo 'Approved digest mismatch' >&2; exit 1; }
+        fi
+        if command -v sha256sum >/dev/null; then
+            sum=$(sha256sum "$temp/$file")
+        else
+            sum=$(shasum -a 256 "$temp/$file")
+        fi
+        test "${sum%% *}" = "$expected" || { echo 'Release checksum mismatch' >&2; exit 1; }
+    }
+    mode=${1:---install}
+    case "$mode" in
+        --run|--install) command_name="$name" ;;
+        --gui) command_name="$name-gui" ;;
+        --compose)
+            case "$os-$cpu" in Linux-x86_64|Darwin-arm64|Linux-arm64) ;; *) exit 1 ;; esac
+            fetch "$name-image-$cpu.tar"
+            fetch compose.yaml
+            test ! -e ./compose.yaml && test ! -L ./compose.yaml || { echo 'Refusing to replace compose.yaml' >&2; exit 1; }
+            docker load --input "$temp/$name-image-$cpu.tar"
+            install -m 600 "$temp/compose.yaml" ./compose.yaml
+            echo 'Image and Compose file installed. Set WORKFLOW_SOCKET_DIR before compose up.'
+            exit 0 ;;
+        *) echo 'Usage: sh install.sh [--install|--gui|--compose|--run ARG...]' >&2; exit 1 ;;
+    esac
+    binary="$command_name-$os-$cpu"
+    fetch "$binary"
+    chmod 700 "$temp/$binary"
+    test "$("$temp/$binary" --version)" = "${tag#v}" || { echo 'Release version mismatch' >&2; exit 1; }
+    if [ "$mode" = --run ]; then
+        shift
+        "$temp/$binary" "$@"
+        exit $?
+    fi
+    bin=${WORKFLOW_BIN_DIR:-"$HOME/.local/bin"}
+    mkdir -p "$bin"
+    if [ -e "$bin/$command_name" ] || [ -L "$bin/$command_name" ]; then
+        echo "Refusing to overwrite $bin/$command_name" >&2
+        exit 1
+    fi
+    install -m 755 "$temp/$binary" "$bin/$command_name"
+    printf 'Installed %s/%s\n' "$bin" "$command_name" >&2
+    # shellcheck disable=SC2016
+    printf 'For the current shell, run export PATH="%s:$PATH"\n' "$bin" >&2
+)
+install_workflow "$@"

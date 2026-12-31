@@ -524,7 +524,7 @@ export default [
 ];
 
 ### END
-### FILE openapi.yaml exec=0 bytes=728 encoding=utf-8
+### FILE openapi.yaml exec=0 bytes=708 encoding=utf-8
 openapi: 3.1.0
 info:
   title: quiet-otter
@@ -533,7 +533,7 @@ info:
   contact:
     url: https://github.com/someone/quiet-otter
 servers:
-  - url: http://localhost:8000
+  - url: /
 tags:
   - name: health
     description: Liveness checks

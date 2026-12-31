@@ -1,5 +1,34 @@
 # Planning, effects and recovery
 
+## Cloud launches
+
+The installed CLI prints the exact target and keeps a mode-0600 JSON receipt under
+`$XDG_STATE_HOME/makeghrepo` or `~/.local/state/makeghrepo`. Protect this directory.
+It identifies the actor, plan, request, repositories, revisions and workflow runs.
+It contains no token or private configuration. A per-target lock excludes concurrent
+writers. There is no local daughter checkout or Git marker.
+
+1. Inspect the reported URLs. A timeout or failed response can follow a successful
+   write. Repeat the original command with the same explicit name and options.
+2. The CLI matches a lost repository creation by its unique initial description,
+   then pins its numeric ID. It accepts only the expected initial README commit.
+   A non-forced ref update is reconciled against the recorded base and intended
+   commit. Unrelated work, missing access and changed identities stop the launch.
+3. Dispatches are reconciled by workflow, main revision and opaque request ID.
+   A recorded run is followed by exact ID. For a failed job, inspect the linked
+   run, fix the blocker, rerun it on GitHub and repeat the command. If an artifact
+   expired, rerun its entire preparation workflow at the recorded revision.
+4. If the repository, rules or branch moved, review those changes with the owner.
+   Do not remove receipts to force adoption. No rollback deletes repositories,
+   changes visibility, force-pushes or restores earlier security settings.
+   A completed receipt prevents publication on a later run. Use `--refresh`
+   for a new checked library revision.
+
+Existing local markers from older versions remain untouched. Review any partial
+publication from those versions separately. This command cannot safely adopt it.
+
+## Beta planning
+
 `--dry-run` and execution must resolve the same inputs and create the same plan.
 The first beta implementation covers offline template rendering only. Its plan
 contains normalized metadata, destination, stages and explicit limits. Execution
@@ -35,7 +64,7 @@ preview: no dependency installation, tests, repository init or remote mutation
 has happened. Python's normal module-loading caches belong to its installation,
 not the planned project effects; use Python `-B` when checking all process writes.
 
-## Accurate bootstrap reporting
+## Historical local bootstrap reporting through v0.55.5
 
 A reported native-extension failure after other setup commands does not establish
 whether a GitHub repository was created in an earlier attempt, by a concurrent

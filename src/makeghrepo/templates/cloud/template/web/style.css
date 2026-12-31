@@ -1,0 +1,15 @@
+:root { font: 17px/1.5 system-ui, sans-serif; --ink: #183330; --paper: #f6f5ee; --accent: #196653; --rule: #819d91 }
+@media (prefers-color-scheme: dark) { :root { --ink: #e7eee9; --paper: #112224; --rule: #819d91; --accent: #70dcba } }
+body { color: var(--ink); background: var(--paper); max-width: 38rem; margin: 0 auto;
+  padding: max(env(safe-area-inset-top), 8vh) max(6vw, env(safe-area-inset-right)) 4rem max(6vw, env(safe-area-inset-left)) }
+header { letter-spacing: .12em; text-transform: uppercase; font-size: .75rem; overflow-wrap: anywhere }
+h1 { font: 500 clamp(2rem, 9vw, 3.8rem)/1.1 Georgia, serif; letter-spacing: -.04em; margin: 2rem 0 1rem }
+textarea { display: block; box-sizing: border-box; width: 100%; padding: 1rem; margin: .5rem 0 1rem;
+  resize: vertical; background: transparent; color: inherit; font: inherit; border: 1px solid var(--rule); border-radius: .6rem }
+button { border: 0; background: var(--accent); color: var(--paper); border-radius: 2rem; min-height: 48px;
+  font: inherit; padding: .65rem 1.4rem; cursor: pointer }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px }
+output { display: block; font-size: 1.35rem; margin: 2rem 0 .6rem; font-variant-numeric: tabular-nums }
+.track { overflow: hidden; border-radius: .2rem; background: var(--rule) }
+canvas { width: 100%; height: .4rem; display: block }
+small { display: block; margin-top: .5rem }

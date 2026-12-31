@@ -1,5 +1,12 @@
 # Owner pushes
 
+Current cloud launches enforce the PR and CI gate for every account by default.
+A separately verified president exception is available only on explicit request.
+See [cloud governance](cloud-bootstrap.md#governance). Existing protections are
+never replaced by this launch path.
+
+## Historical behavior through v0.55.5
+
 Public personal repositories use two rulesets on the default branch:
 
 | Ruleset | Rules | Bypass |

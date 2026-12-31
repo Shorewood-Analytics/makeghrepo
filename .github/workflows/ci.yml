@@ -195,6 +195,11 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  cloud-library:
+    uses: ./.github/workflows/cloud-library.yml
+    permissions:
+      contents: read
+
   distribution:
     uses: ./.github/workflows/distribution.yml
     permissions:
@@ -297,13 +302,15 @@ jobs:
       - name: Lint every generated workflow
         run: |
           uv run scripts/render-check --all rendered
+          uv run --locked python scripts/cloud-fixture "$RUNNER_TEMP/fixture"
+          ./actionlint "$RUNNER_TEMP"/fixture/public/.github/workflows/*.yml
           ./actionlint -ignore '^unexpected key "queue" for "concurrency" section\. expected one of "cancel-in-progress", "group"$' rendered/*/.github/workflows/*.yml
 
   # The single required check in the branch ruleset ("ci"): passes only if every job above passed.
   ci:
     name: ci
     if: always()
-    needs: [test, plan, templates, actionlint, distribution, beta-assets, artifact-download-contract, release-inventory-contract, one-open-pr-tests]
+    needs: [test, plan, templates, actionlint, cloud-library, distribution, beta-assets, artifact-download-contract, release-inventory-contract, one-open-pr-tests]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

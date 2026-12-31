@@ -1,5 +1,12 @@
 # Project platform roadmap
 
+The [cloud bootstrap repair](cloud-bootstrap.md) is a candidate against v0.55.5.
+Public hosted fixtures and live GitHub administration are different evidence.
+The recovered design supersedes the earlier loopback proposal in item 14 and
+permits only the verified opt-in presidential exception described in the guide.
+No private Actions, paid infrastructure or self-hosted runners are in scope.
+The historical numbering below is retained for existing issues.
+
 ## Product target and scope
 
 Make starting a maintainable, functional project cheap enough that an experiment
@@ -21,7 +28,7 @@ adapters. The original numbering below is stable so issues and design notes can
 reference it. This document records requirements, not permission to run destructive
 cleanup, create credentials, release, deploy or enable actual merges.
 
-## Current evidence and integration boundaries
+## Evidence and integration boundaries at v0.55.5
 
 The inspected baseline already contains a shared TOML language registry, Copier
 templates, Python and Rust renderers (Rust is now parked on the `rust` branch,

@@ -77,8 +77,9 @@ def test_owner_push_docs_keep_agents_on_prs(tmp_path, private):
     readme = (dest / "README.md").read_text()
     assert "never push directly to `main` or use the owner's bypass" in agents
     assert "even when authenticated as the owner" in agents
-    assert (dest / ".github/workflows/ci.yml").is_file()
+    assert (dest / ".github/workflows/ci.yml").is_file() is not private
     if private:
+        assert not list((dest / ".github/workflows").glob("*"))
         assert "GitHub Actions is disabled" in agents
         assert "no ruleset is installed" in readme
     else:
@@ -440,3 +441,17 @@ def test_sql_with_postgres_still_lints_the_db_dir(tmp_path, monkeypatch):
     calls = _fake_run(monkeypatch)
     scaffold.smoke_test(tmp_path, ["postgres", "sql"], lambda _: None)
     assert any(c[:2] == ("uvx", "sqlfluff==4.3.0") and c[-1] == "db" for c in calls)
+
+
+@pytest.mark.parametrize("langs", [["swift"], ["swift", "python"]])
+def test_swift_manifest_and_cli(tmp_path, langs):
+    project = render(tmp_path, langs)
+    text = (project / "Package.swift").read_text()
+    assert ",\n        )" not in text and ",\n    ]" not in text
+    assert "platforms: [.macOS(.v13)]" in text
+    assert '.executableTarget(name: "quiet_otterCLI", dependencies: ["quiet_otter"])' in text
+    assert ('path: "SwiftTests"' in text) == ("python" in langs)
+    directory = "SwiftTests" if "python" in langs else "Tests"
+    assert (project / directory / "quiet_otterTests/quiet_otterTests.swift").is_file()
+    workflow = yaml.safe_load((project / ".github/workflows/ci.yml").read_text())
+    assert {"run": "swift run quiet-otter --version"} in workflow["jobs"]["swift"]["steps"]

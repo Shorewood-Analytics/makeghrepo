@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "agent_ids": [],
+  "checkpoint": {
+    "enabled": false,
+    "seconds": 900,
+    "changed_lines": 150,
+    "max_minutes": 60
+  },
+  "limits": {
+    "title": [90, 16],
+    "metadata": [3000, 450],
+    "commit": [1500, 250],
+    "ref": [100, 12]
+  }
+}

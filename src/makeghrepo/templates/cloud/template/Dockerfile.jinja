@@ -1,0 +1,8 @@
+# Release packaging consumes the static binary built on a public Actions runner.
+FROM scratch
+COPY --chown=65532:65532 --chmod=0700 image/data /data/
+COPY --chown=65532:65532 --chmod=0555 image/command /bin/[[ project_name ]]
+USER 65532:65532
+ENV WORKFLOW_DB=/data/results.sqlite3 WORKFLOW_SOCKET=/run/workflow/service.sock
+ENTRYPOINT ["/bin/[[ project_name ]]"]
+CMD ["serve"]

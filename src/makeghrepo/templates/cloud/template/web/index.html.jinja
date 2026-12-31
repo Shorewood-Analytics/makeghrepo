@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>[[ project_name ]] · Measure</title>
+  <link rel="stylesheet" href="./style.css">
+  <script defer src="./runtime-v0.1.0.js"></script>
+  <script defer src="./app.js"></script>
+</head>
+<body>
+  <header>[[ project_name ]] · v0.1.0</header>
+  <main>
+    <h1>Measure text</h1>
+    <form>
+      <label for="text">Up to 1,024 Unicode characters</label>
+      <textarea id="text" rows="6" placeholder="Type or paste a passage" autocomplete="off" spellcheck="false"></textarea>
+      <button type="submit">Measure</button>
+    </form>
+    <output for="text" aria-live="polite" aria-atomic="true">Ready</output>
+    <div class="track" aria-hidden="true"><canvas width="1024" height="6"></canvas></div>
+    <small>Processed in this tab. No text is sent to a server.</small>
+    <noscript>Measuring text requires JavaScript and WebAssembly.</noscript>
+  </main>
+</body>
+</html>

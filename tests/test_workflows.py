@@ -13,7 +13,16 @@ def release_jobs(workflows):
     return yaml.safe_load(path.read_text())["jobs"]
 
 
-@pytest.fixture(params=["makeghrepo", *sorted(gs.COMBOS)])
+PUBLIC = sorted(name for name, opts in gs.COMBOS.items() if not opts.get("private"))
+
+
+@pytest.mark.parametrize("name", sorted(gs.COMBOS.keys() - set(PUBLIC)))
+def test_no_private_workflows(tmp_path, name):
+    project = gs.render_combo(name, tmp_path / "quiet-otter")
+    assert not list((project / ".github/workflows").glob("*"))
+
+
+@pytest.fixture(params=["makeghrepo", *PUBLIC])
 def workflows(request, tmp_path):
     root = (
         Path(__file__).resolve().parents[1]
@@ -165,7 +174,11 @@ def test_tag_release_isolates_build_code_from_write_token(workflows):
 
 @pytest.mark.parametrize(
     "name",
-    [name for name, combo in gs.COMBOS.items() if {"js", "ts", "css"} & set(combo["languages"])],
+    [
+        name
+        for name, combo in gs.COMBOS.items()
+        if not combo.get("private") and {"js", "ts", "css"} & set(combo["languages"])
+    ],
 )
 def test_npm_release_disables_lifecycle_scripts(tmp_path, name):
     root = gs.render_combo(name, tmp_path / "quiet-otter")

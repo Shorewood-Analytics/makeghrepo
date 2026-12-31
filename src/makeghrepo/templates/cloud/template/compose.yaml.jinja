@@ -1,0 +1,22 @@
+name: [[ project_name ]]
+services:
+  library:
+    image: [[ project_name ]]:0.1.0
+    pull_policy: never
+    read_only: true
+    user: "65532:65532"
+    network_mode: none
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 128
+    mem_limit: 256m
+    volumes:
+      - results:/data
+      - type: bind
+        source: ${WORKFLOW_SOCKET_DIR:?Provide an existing private directory for the service socket}
+        target: /run/workflow
+        bind:
+          create_host_path: false
+volumes:
+  results:
+    name: [[ project_name ]]_results
