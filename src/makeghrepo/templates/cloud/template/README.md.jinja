@@ -33,7 +33,8 @@ After a maintainer publishes the verified release, inspect the installer from th
 before piping it to a shell. The installer verifies the native asset's SHA-256 and
 version, refuses to overwrite an existing executable and leaves shell files alone.
 The release and its checksums share a trust root. Use a separately verified tag or
-digest for independent provenance.
+digest for independent provenance. Set `WORKFLOW_SHA256` to an independently approved
+lowercase SHA-256 to require a second match on the binary or Compose image.
 
 ```sh
 repo=https://github.com/[[ github_owner ]]/[[ project_name ]]

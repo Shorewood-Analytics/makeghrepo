@@ -395,3 +395,18 @@ def test_private_project_must_be_verified_before_adding_an_issue(cloud):
     assert "private Project" in result.output
     assert "sample" not in cloud["projects"][0]["title"]
     assert not cloud["issues"] and not cloud["items"]
+
+
+@pytest.mark.parametrize("arg", ["sample-123-45-6789", "name@example.test", "ghp_" + "a" * 20])
+def test_repository_metadata_guard_does_not_echo_input(arg, forbid_effects):
+    result = call(arg, success=False)
+    assert arg not in result.output and "sensitive" in result.output
+
+
+def test_completed_receipt_reports_private_policy_drift(cloud):
+    call("sample")
+    cloud["actions"][PRIVATE] = True
+    cloud["events"].clear()
+    result = call("sample", success=False)
+    assert "Private Actions policy changed" in result.output
+    assert all(method == "GET" for method, _ in cloud["events"])

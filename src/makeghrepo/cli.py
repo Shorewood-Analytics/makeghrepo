@@ -131,7 +131,7 @@ def main(
     description: Annotated[str | None, typer.Option("--description", hidden=True)] = None,
     year: Annotated[str | None, typer.Option("--year", hidden=True)] = None,
 ) -> None:
-    from makeghrepo.cloud import api, bundle
+    from makeghrepo.cloud import api, bundle, contract
     from makeghrepo.cloud import catalog as resources
     from makeghrepo.cloud.launch import Plan, launch
 
@@ -177,6 +177,7 @@ def main(
                 else:
                     if invoke is not None:
                         text = sys.stdin.read(8193)
+                        api.require(len(text.encode()) <= 8192, "Public input exceeds 8192 bytes")
                         data = resources.invoke(
                             data, invoke, json.loads(text), lambda line: typer.echo(line, err=True)
                         )
@@ -187,6 +188,8 @@ def main(
             ) from None
         return
 
+    if any(contract.SENSITIVE.search(value) for value in words or []):
+        raise fail("Remove sensitive data from the repository name or tool list")
     try:
         raw_name, langs = inputs.parse_words(list(words or []))
         if raw_name is not None:

@@ -8,7 +8,7 @@ from dataclasses import asdict, dataclass
 
 from makeghrepo import names
 
-from . import api, bundle, catalog, policy
+from . import api, bundle, catalog, contract, policy
 from .api import number, require, sha
 from .state import Receipt, receipt
 
@@ -24,6 +24,17 @@ class Plan:
     collection: str = catalog.DEFAULT
 
     def __post_init__(self):
+        if any(
+            contract.SENSITIVE.search(value)
+            for value in (
+                self.name,
+                self.owner,
+                self.collection,
+                self.president or "",
+                self.agent or "",
+            )
+        ):
+            raise ValueError("Remove sensitive data from repository and identity arguments")
         names.validate_owner(self.owner)
         names.validate_name(self.name)
         if not re.fullmatch(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*", self.name):
@@ -284,6 +295,11 @@ def _prepare(state: Receipt, generator: str, log: Callable) -> dict:
 def _execute(plan, state, user, owner, generator, log):
     _read_targets(plan, owner, state)
     if state.get("complete"):
+        private = plan.targets[-1]
+        require(
+            api.request(f"repos/{private}/actions/permissions")["enabled"] is False,
+            "Private Actions policy changed. Inspect the private repository immediately.",
+        )
         log(f"Already provisioned  https://github.com/{plan.repo}")
         return
     if not state.get("generator"):

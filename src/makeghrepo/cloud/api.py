@@ -234,6 +234,7 @@ def artifact(repo: str, run_id: int, name: str, filename: str) -> dict:
         with zipfile.ZipFile(io.BytesIO(blob)) as archive:
             require(
                 archive.namelist() == [filename]
+                and not archive.getinfo(filename).flag_bits & 1
                 and archive.getinfo(filename).file_size <= MAX_SIZE,
                 "Unexpected artifact inventory",
             )

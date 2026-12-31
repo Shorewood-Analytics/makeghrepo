@@ -236,3 +236,24 @@ def test_real_scanner_rejects_hidden_content(job, context, monkeypatch, capsys):
         else:
             control.scan(True)
     assert sensitive.decode() not in str(caught.value) + str(capsys.readouterr())
+
+
+def test_reference_validation_never_reads_values(tmp_path, monkeypatch, capsys):
+    references = module("companion/ops/reference.py")
+    key = tmp_path / "fixture"
+    key.write_text(MARKER)
+    key.chmod(0o600)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("Read a credential value")
+
+    monkeypatch.setattr(Path, "read_text", forbidden)
+    monkeypatch.setattr(Path, "read_bytes", forbidden)
+    references.validate("file", str(key))
+    references.validate("op", "op://vault/item/field")
+    key.chmod(0o644)
+    for provider, ref in (("op", MARKER), ("file", str(key)), ("file", ""), ("file", MARKER)):
+        with pytest.raises(SystemExit) as caught:
+            references.validate(provider, ref)
+        assert MARKER not in str(caught.value)
+    assert MARKER not in str(capsys.readouterr())

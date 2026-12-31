@@ -95,6 +95,7 @@
     "templates/deployment/template/.makeghrepo/binding.json.jinja",
     "templates/deployment/template/ops/README.md",
     "templates/deployment/template/ops/policy.json",
+    "templates/deployment/template/ops/reference.py",
     "templates/deployment/template/ops/references.json",
     "templates/deployment/template/ops/register.sh",
     "templates/deployment/template/ops/serve.py",

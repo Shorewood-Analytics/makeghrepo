@@ -9,7 +9,7 @@ from .api import require
 SENSITIVE = re.compile(
     r"(?i)-----BEGIN |github_pat_|gh[pousr]_[a-z0-9]{8,}|AKIA[A-Z0-9]{16}|"
     r"\b(?:authorization|password|token|secret|api[_-]?key)\b[\"']?\s*[:=]|"
-    r"\b(?:bearer|basic)\s+\S{12,}|[\w.+-]+@[\w.-]+\.[a-z]{2,}|"
+    r"\b(?:bearer|basic)\s+\S{12,}|[\w.+-]{1,64}@[\w.-]{1,253}\.[a-z]{2,}|"
     r"(?<!\d)\d{3}-\d{2}-\d{4}(?!\d)|op://|\.makeghrepo/binding\.json"
 )
 FIELDS = {"schema_version", "version", "repository_id", "capabilities"}

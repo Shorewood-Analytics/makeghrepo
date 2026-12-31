@@ -23,8 +23,11 @@ install_workflow() (
         file=$1
         curl --proto '=https' --proto-redir '=https' -fsSL "$base/$file" -o "$temp/$file"
         curl --proto '=https' --proto-redir '=https' -fsSL "$base/$file.sha256" -o "$temp/hash"
-        expected=$(awk 'NR==1 {print $1}' "$temp/hash")
+        expected=$(awk -v name="$file" 'NR == 1 && NF == 2 && $2 == name {print $1}' "$temp/hash")
         test "${#expected}" = 64 || { echo 'Invalid release checksum' >&2; exit 1; }
+        if [ -n "${WORKFLOW_SHA256:-}" ] && [ "$file" != compose.yaml ]; then
+            test "$expected" = "$WORKFLOW_SHA256" || { echo 'Approved digest mismatch' >&2; exit 1; }
+        fi
         if command -v sha256sum >/dev/null; then
             sum=$(sha256sum "$temp/$file")
         else
