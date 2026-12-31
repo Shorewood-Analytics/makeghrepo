@@ -1,5 +1,6 @@
 import os
 import stat
+import subprocess
 import time
 import tomllib
 from pathlib import Path
@@ -375,10 +376,65 @@ def test_a_failure_stops_other_units_before_their_next_command(tmp_path, monkeyp
     assert ("cargo", "test", "-q") not in calls
 
 
-def test_swift_manifest_has_no_trailing_commas(tmp_path):
-    for langs in (["swift"], ["swift", "python"]):
-        text = (render(tmp_path / "+".join(langs), langs) / "Package.swift").read_text()
-        assert ",\n        )" not in text and ",\n    ]" not in text
+@pytest.mark.parametrize("langs", [["swift"], ["swift", "python"]])
+def test_swift_manifest_and_cli(tmp_path, langs):
+    project = render(tmp_path, langs)
+    text = (project / "Package.swift").read_text()
+    assert ",\n        )" not in text and ",\n    ]" not in text
+    assert "platforms: [.macOS(.v13)]" in text
+    assert '.executableTarget(name: "quiet_otterCLI", dependencies: ["quiet_otter"])' in text
+    assert ('path: "SwiftTests"' in text) == ("python" in langs)
+    directory = "SwiftTests" if "python" in langs else "Tests"
+    assert (project / directory / "quiet_otterTests/quiet_otterTests.swift").is_file()
+    workflow = yaml.safe_load((project / ".github/workflows/ci.yml").read_text())
+    assert {"run": "swift run quiet-otter --version"} in workflow["jobs"]["swift"]["steps"]
+
+
+@pytest.mark.parametrize(
+    ("system", "installed", "diagnostic", "retry_error"),
+    [
+        ("Darwin", True, "plugin for module 'TestingMacros' not found", ""),
+        ("Darwin", True, "plugin for module 'TestingMacros' not found", "test failed"),
+        ("Darwin", False, "plugin for module 'TestingMacros' not found", None),
+        ("Linux", True, "plugin for module 'TestingMacros' not found", None),
+        ("Darwin", True, "assertion failed", None),
+        ("Darwin", True, "", None),
+    ],
+)
+def test_swift_testing_plugin_retry(
+    tmp_path, monkeypatch, system, installed, diagnostic, retry_error
+):
+    plugin = tmp_path / "plugin dir/libTestingMacros.dylib"
+    if installed:
+        plugin.parent.mkdir()
+        plugin.touch()
+    monkeypatch.setattr(scaffold, "_CLT_TESTING_PLUGIN", plugin)
+    monkeypatch.setattr(scaffold.platform, "system", lambda: system)
+    monkeypatch.setattr(scaffold.shutil, "which", lambda _: "/bin/swift")
+    monkeypatch.setenv("GH_TOKEN", "fixture")
+    calls = []
+
+    def run(cmd, *, env, cwd, **kwargs):
+        assert "GH_TOKEN" not in env and cwd == tmp_path
+        calls.append(cmd)
+        error = {1: "", 2: diagnostic, 3: retry_error}[len(calls)]
+        return subprocess.CompletedProcess(cmd, int(bool(error)), "", error)
+
+    monkeypatch.setattr(scaffold.subprocess, "run", run)
+    lines = []
+    error = diagnostic if retry_error is None else retry_error
+    if error:
+        with pytest.raises(RuntimeError, match=error):
+            scaffold.smoke_test(tmp_path, ["swift"], lines.append)
+    else:
+        scaffold.smoke_test(tmp_path, ["swift"], lines.append)
+    expected = [("swift", "build"), ("swift", "test")]
+    if retry_error is not None:
+        expected.append(
+            ("swift", "test", "-Xswiftc", "-plugin-path", "-Xswiftc", str(plugin.parent))
+        )
+        assert any("Retrying" in line for line in lines)
+    assert calls == expected
 
 
 CREDENTIAL_VARS = {"GH_TOKEN", "GITHUB_TOKEN", "SSH_AUTH_SOCK", "DBUS_SESSION_BUS_ADDRESS"}

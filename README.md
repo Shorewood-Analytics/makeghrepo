@@ -33,6 +33,7 @@ makeghrepo quiet-otter              # named, language-neutral
 makeghrepo quiet-otter python       # one language
 makeghrepo quiet-otter rust docker  # several
 makeghrepo swift                    # first word is a language, so the name is random
+makeghrepo quiet-otter swift        # Swift library and a runnable quiet-otter command
 makeghrepo quiet-otter --private
 makeghrepo quiet-otter python --owner my-org  # create it in an organization you belong to
 makeghrepo quiet-otter python --license MIT # explicitly opt in to an MIT license
@@ -44,6 +45,12 @@ makeghrepo quiet-otter python --render ./preview
 ```
 
 Languages: `python` `rust` `swift` `js` `css` `c` `cpp` `objc` `objcpp` `api` `postgres` `sql` `docker` `shell` `go` `ts` `ruby` `sqlite`. Aliases like `c++`, `objc++`, `rest`, `pg`, `golang`, `typescript` and `rb` also work.
+
+For Swift, use Swift 6 or newer and macOS 13 or newer on a Mac. After
+bootstrap, change into the directory printed by makeghrepo and try
+`swift run quiet-otter greet Ada` with your project's name. See the
+[offline Swift check](docs/install.md#check-the-installed-tool) to test an
+upgrade before creating a repository.
 
 The first positional word is a repository name unless it is reserved by the
 installed language registry. Every later positional must be reserved; an unknown
@@ -138,7 +145,7 @@ Main-push CI runs independently for each run; only superseded PR runs are cancel
 | python | `pyproject.toml` (version from git tags), `src/<pkg>/`, `tests/` | ruff format + check, pytest, `uv audit`, `uv build` |
 | python --lib | same, minus the console script; adds `py.typed` | same checks |
 | rust | `Cargo.toml`, `src/main.rs` | `cargo fmt --check`, `clippy -D warnings` (pedantic), `cargo test` |
-| swift | `Package.swift`, `Sources/`, `Tests/` | `swift build`, `swift test` (CI runs them in the pinned `swift:6.4.0-noble` image, so the Ubuntu 26.04 runner change can't break them) |
+| swift | SwiftPM library and CLI, `Tests/` (`SwiftTests/` with Python) | `swift build`, `swift test`. CI also runs `swift run <name> --version` in the pinned Swift image. |
 | js | `package.json`, `eslint.config.js`, `src/`, `test/` | eslint, `node --test`, `npm audit` (CI) |
 | ts | `tsconfig.json`, `src/index.ts`, `test/index.test.ts` (shares `package.json` with js/css) | `tsc --noEmit`, `node --test` on `.ts` (Node 24 strips types natively); Node Docker runtime; release attaches the `npm pack` tarball |
 | css | `styles/`, `.stylelintrc.json` | stylelint |

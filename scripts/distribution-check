@@ -44,6 +44,8 @@ CASES = (
     ("private", (), True, False, "none"),
     ("python-lib", ("python",), False, True, None),
     ("rust", ("rust",), False, False, None),
+    ("swift", ("swift",), False, False, None),
+    ("swift-python", ("swift", "python"), False, False, None),
     ("npm-api", ("js", "ts", "css", "api"), False, False, None),
     ("shell", ("shell",), False, False, None),
     ("mit", ("python", "rust", "js", "api"), False, False, "MIT"),
@@ -293,11 +295,23 @@ def check_installed_tools(tools: dict[str, Path], version: str, root: Path, env:
     checked = {"python-wheel": tools["python-wheel"]}
     run([sys.executable, bootstrap, *checked.values(), "--output", report], env=env, timeout=300)
     bootstrap_results = json.loads(report.read_text())
+    results_by_tool = {
+        name: bootstrap_results[str(binary.resolve())] for name, binary in checked.items()
+    }
+    if sys.platform == "darwin" and "python-git" in tools:
+        upgraded = tools["python-git"]
+        swift_report = root / "swift-bootstrap.json"
+        run(
+            [sys.executable, bootstrap, upgraded, "--swift", "--output", swift_report],
+            env=env,
+            timeout=420,
+        )
+        results_by_tool["python-git"] = json.loads(swift_report.read_text())[
+            str(upgraded.resolve())
+        ]
     return {
         "render_cases": results,
-        "bootstrap": {
-            name: bootstrap_results[str(binary.resolve())] for name, binary in checked.items()
-        },
+        "bootstrap": results_by_tool,
     }
 
 

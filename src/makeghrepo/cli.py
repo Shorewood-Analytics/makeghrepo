@@ -378,3 +378,5 @@ def main(
     if failed:
         typer.echo(f"{len(failed)} step(s) failed. Fix, then re-run: makeghrepo {name}")
         raise typer.Exit(2)
+    if not resume and "swift" in langs:
+        typer.echo(f"swift run {name} --help")

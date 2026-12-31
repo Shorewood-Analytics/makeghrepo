@@ -166,8 +166,8 @@ def gh_fixture(args):
     return code
 
 
-def command(args, *, env, cwd=None, expected=0):
-    result = subprocess.run(args, env=env, cwd=cwd, capture_output=True, text=True, timeout=90)
+def command(args, *, env, cwd=None, expected=0, timeout=90):
+    result = subprocess.run(args, env=env, cwd=cwd, capture_output=True, text=True, timeout=timeout)
     if result.returncode != expected:
         raise RuntimeError(
             f"{args}: expected {expected}, got {result.returncode}\n{result.stdout}{result.stderr}"
@@ -231,7 +231,7 @@ def check_policy(state, private):
         ]
 
 
-def scenario(executable, private, failure):
+def scenario(executable, private, failure, *, swift=False):
     real_git = shutil.which("git")
     assert real_git
     with tempfile.TemporaryDirectory(prefix="makeghrepo-bootstrap-") as temporary:
@@ -247,7 +247,8 @@ def scenario(executable, private, failure):
                 f"runpy.run_path({str(script)!r}, run_name='__main__')\n"
             )
             target.chmod(0o755)
-        name = "acceptance-project"
+        # A single word catches duplicate library and executable product names.
+        name = "swiftdemo" if swift else "acceptance-project"
         initial = {
             "repo": f"{OWNER}/{name}",
             "created": False,
@@ -270,9 +271,16 @@ def scenario(executable, private, failure):
             "GIT_ALLOW_PROTOCOL": "file",
             "GH_TOKEN": "synthetic-acceptance-token",
         }
-        args = [executable, name, *(["--private"] if private else [])]
+        args = [
+            executable,
+            name,
+            *(["swift"] if swift else []),
+            *(["--private"] if private else []),
+        ]
+        if swift:
+            env.pop("MAKEGHREPO_SKIP_LOCAL_CHECKS", None)
         start = time.monotonic()
-        command(args, env=env, expected=2 if failure else 0)
+        output = command(args, env=env, expected=2 if failure else 0, timeout=240 if swift else 90)
         state = read_state(root)
         if failure in {"settings", "actions"}:
             assert not any(e["kind"] == "push" for e in state["events"])
@@ -290,6 +298,14 @@ def scenario(executable, private, failure):
             [real_git, "--git-dir", str(root / "remote.git"), "rev-parse", "main"], env=env
         )
         assert remote_sha == command([real_git, "-C", str(project), "rev-parse", "HEAD"], env=env)
+        if swift:
+            assert marker["languages"] == ["swift"]
+            assert "$ swift build" in output and "$ swift test" in output
+            assert f"swift run {name} --help" in output
+            cli = ["swift", "run", "--skip-build", name]
+            assert command([*cli, "greet", "Ada"], env=env, cwd=project) == "Hello, Ada!"
+            assert "usage:" in command([*cli, "--help"], env=env, cwd=project)
+            command([*cli, "unknown"], env=env, cwd=project, expected=2)
         # A later commit stays local during successful and failed configuration retries.
         (project / "later.txt").write_text("keep this local\n")
         command([real_git, "-C", str(project), "add", "later.txt"], env=env)
@@ -311,6 +327,7 @@ def scenario(executable, private, failure):
             e["kind"] == "push" or (e["kind"] == "api" and e["method"] != "GET") for e in after
         )
         return {
+            "languages": marker["languages"],
             "private": private,
             "failure": failure,
             "elapsed_seconds": round(time.monotonic() - start, 3),
@@ -322,26 +339,29 @@ def scenario(executable, private, failure):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "executables", nargs="+", help="Installed makeghrepo executable paths"
-    )
+    parser.add_argument("executables", nargs="+", help="Installed makeghrepo executable paths")
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--swift", action="store_true", help="Run only the Swift CLI scenario")
     args = parser.parse_args()
     evidence = {}
     for executable in args.executables:
         executable = str(Path(executable).resolve())
-        results = [
-            scenario(executable, private, failure)
-            for private, failure in [
-                (False, None),
-                (True, None),
-                (False, "settings"),
-                (True, "actions"),
-                (False, "ruleset"),
+        results = (
+            [scenario(executable, False, None, swift=True)]
+            if args.swift
+            else [
+                scenario(executable, private, failure)
+                for private, failure in [
+                    (False, None),
+                    (True, None),
+                    (False, "settings"),
+                    (True, "actions"),
+                    (False, "ruleset"),
+                ]
             ]
-        ]
+        )
         evidence[executable] = results
-        print(f"{executable}: 5 real-Git bootstrap/retry scenarios passed")
+        print(f"{executable}: {len(results)} real-Git bootstrap/retry scenarios passed")
     normalized = [
         [{k: v for k, v in result.items() if k != "elapsed_seconds"} for result in results]
         for results in evidence.values()

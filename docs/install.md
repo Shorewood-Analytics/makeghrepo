@@ -21,12 +21,17 @@ uv manages the required Python environment. If the command is not found, run
 ```sh
 uv tool upgrade makeghrepo
 makeghrepo --version
-uv tool list
+command -v makeghrepo
+uv tool list --show-paths --show-version-specifiers
 ```
 
 This assumes the original Git source was unpinned, as shown above. A source pinned
 to a tag or commit keeps that constraint during an upgrade; use `uv tool install`
 with the intended new source/ref to change it. See [uv's upgrade behavior](https://docs.astral.sh/uv/concepts/tools/#upgrading-tools).
+
+Check that your shell resolves the same executable that uv lists. The unpinned
+Git install follows the repository's default branch (`main`). An upgrade cannot
+pick up a fix that lives only in a pull request.
 
 ## Native Rust binaries (parked)
 
@@ -90,6 +95,29 @@ render directory. For repository creation, omit `--render`; its normal checks an
 GitHub configuration then apply. Installing an update does not change any existing
 repository's live rules.
 
+To verify the Swift starter on a Mac, use Swift 6 or newer on macOS 13 or
+newer. This uses an empty temporary directory and stays off GitHub.
+
+```sh
+(
+  set -eu
+  preview=$(mktemp -d)
+  makeghrepo sample-tool swift --render "$preview"
+  cd "$preview"
+  swift test
+  swift run sample-tool greet Ada
+)
+```
+
+Expect `Hello, Ada!`. If the standalone Command Line Tools cannot find
+`TestingMacros`, the generated README includes the plugin flag for manual tests.
+Bootstrap retries that specific failure once when the bundled plugin is present.
+
+Upgrading the generator leaves existing projects intact. A retry in a retained
+folder reuses the original files. To compare with the fixed starter, render into
+a separate empty directory using the original name and languages. Review and
+apply the relevant Swift changes before resuming the original project by name.
+
 ## Release verification
 
 CI runs `scripts/distribution-check` on Linux x86_64, Linux ARM64 and Apple Silicon
@@ -97,13 +125,15 @@ runners. It builds a wheel, installs it into a clean uv tool directory, and upgr
 a separate Git-installed tool from v0.33.0 to the exact candidate commit. Candidate
 version v0.34.0 is a disposable local fixture; no release or remote tag is created.
 Both installed tools must pass help/version checks and render matching file names,
-bytes, and executable bits for eight representative public/private and
-licensed/unlicensed projects.
+bytes, and executable bits for ten representative projects, including Swift
+alone and Swift with Python.
 
 The installed wheel also runs five real-Git bootstrap and retry scenarios against a
 controlled GitHub fixture, recording the resulting settings, rulesets and push
 behavior. These tests use local bare remotes and never call GitHub or change live
-policy.
+policy. On Apple Silicon, the upgraded Git tool also bootstraps a Swift project
+against the fixture, builds and tests it, and exercises help, greeting and error
+handling through the executable.
 
 The workflow's optional `release` input runs the same installation/render checks
 against a published stable tag's wheel instead, verifying its version before
