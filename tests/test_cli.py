@@ -145,7 +145,11 @@ def test_provision_and_verified_private_join(tmp_path, cloud, choice):
     assert set(cloud["trees"]) == {PUBLIC, PRIVATE}
     assert cloud["repos"][PUBLIC]["private"] is False and cloud["repos"][PRIVATE]["private"]
     assert ("LICENSE" in cloud["trees"][PUBLIC]) == (choice == "MIT")
-    assert set(cloud["trees"][PRIVATE]) == {"ops/config.json", ".makeghrepo/binding.json"}
+    assert set(cloud["trees"][PRIVATE]) == {
+        ".gitignore",
+        "ops/config.json",
+        ".makeghrepo/binding.json",
+    }
     assert cloud["actions"] == {PUBLIC: True, PRIVATE: False}
     assert len(cloud["projects"]) == len(cloud["issues"]) == len(cloud["items"]) == 1
     assert cloud["policies"] == [{"name": "main", "type": "branch"}]

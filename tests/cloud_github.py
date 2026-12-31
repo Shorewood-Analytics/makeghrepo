@@ -89,6 +89,7 @@ def starter():
             ],
         ],
         "deployment": [
+            file(".gitignore", "*"),
             file(
                 ".makeghrepo/binding.json",
                 '{"schema_version":1,"repository_id":912345678912301,"source_id":912345678912302}',

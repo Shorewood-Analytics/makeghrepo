@@ -92,6 +92,7 @@
     "templates/cloud/template/web/index.html.jinja",
     "templates/cloud/template/web/style.css",
     "templates/deployment/copier.yml",
+    "templates/deployment/template/.gitignore.jinja",
     "templates/deployment/template/.makeghrepo/binding.json.jinja",
     "templates/deployment/template/ops/README.md",
     "templates/deployment/template/ops/policy.json",

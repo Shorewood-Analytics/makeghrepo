@@ -40,6 +40,9 @@ def tree(
     ):
         for item in bundle[section]:
             path = item["path"]
+            # A standalone private library keeps its own source-oriented ignore rules.
+            if section == "deployment" and path == ".gitignore" and not companion:
+                continue
             parts = PurePosixPath(path).parts
             require(
                 set(item) == {"path", "type", "mode", "content"}
@@ -54,7 +57,9 @@ def tree(
             )
             seen.add(path.lower())
             if section == "deployment":
-                require(path.startswith(PRIVATE), "Unexpected deployment file")
+                require(
+                    path == ".gitignore" or path.startswith(PRIVATE), "Unexpected deployment file"
+                )
             else:
                 require(not path.startswith(PRIVATE), "Private deployment data in source tree")
             if path == "LICENSE" and not mit:
@@ -92,6 +97,7 @@ def tree(
         )
     if private:
         require(".makeghrepo/binding.json" in paths, "Missing private binding")
+        require(not companion or ".gitignore" in paths, "Missing companion ignore policy")
     else:
         require(WORKFLOWS + "ci.yml" in paths, "Missing CI workflow")
     return files

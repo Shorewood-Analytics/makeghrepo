@@ -5,8 +5,10 @@ import importlib.util
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -208,6 +210,97 @@ def test_disabled_service_cannot_touch_the_network(monkeypatch):
     monkeypatch.setattr(sys, "argv", ["serve.py", "--apply"])
     with pytest.raises(SystemExit, match="zero-cost"):
         service.main()
+
+
+def test_companion_ignores_unreviewed_local_files(tmp_path):
+    companion = Path(os.environ["CLOUD_FIXTURE"]) / "companion"
+    tracked = {
+        str(p.relative_to(companion))
+        for p in companion.rglob("*")
+        if p.is_file() and "__pycache__" not in p.parts
+    }
+    untracked = {".DS_Store", ".env", "ops/local", "ops/app.pem", ".github/workflows/ci.yml"}
+    (tmp_path / ".gitignore").write_bytes((companion / ".gitignore").read_bytes())
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    result = subprocess.run(
+        ["git", "check-ignore", "--no-index", "--stdin"],
+        cwd=tmp_path,
+        input="\n".join(sorted(tracked | untracked)) + "\n",
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert set(result.stdout.splitlines()) == untracked
+
+
+@pytest.mark.parametrize(
+    "problem", ["", "version", "tags", "https", "funnel", "existing", "mode", "consent"]
+)
+def test_only_an_explicit_safe_service_can_target_the_unix_socket(monkeypatch, problem):
+    service = module("companion/ops/serve.py")
+    name = "svc:example"
+    calls = []
+
+    def fake(*args):
+        calls.append(args)
+        if args == ("version",):
+            return "1.104.3" if problem == "version" else "1.104.4"
+        if args == ("status", "--json"):
+            return json.dumps(
+                {
+                    "BackendState": "Running",
+                    "Self": {"Tags": [] if problem == "tags" else ["tag:example"]},
+                    "CertDomains": [] if problem == "https" else ["example.invalid"],
+                }
+            )
+        if args == ("serve", "status", "--json"):
+            return json.dumps(
+                {
+                    "AllowFunnel": {"example": problem == "funnel"},
+                    "Services": {name: {}} if problem == "existing" else {},
+                }
+            )
+        return ""
+
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder).resolve()
+        (root / "policy.json").write_text(
+            json.dumps(
+                {
+                    "enabled": True,
+                    "existing_free_infrastructure": True,
+                    "tailscale": {"service": name},
+                }
+            )
+        )
+        path = root / "service.sock"
+        with socket.socket(socket.AF_UNIX) as backend:
+            backend.bind(str(path))
+            path.chmod(0o660 if problem == "mode" else 0o600)
+            monkeypatch.setattr(service, "__file__", str(root / "serve.py"))
+            monkeypatch.setattr(
+                service,
+                "os",
+                SimpleNamespace(
+                    environ={"WORKFLOW_SOCKET": str(path)},
+                    geteuid=lambda: 0,
+                ),
+            )
+            monkeypatch.setattr(service, "run", fake)
+            monkeypatch.setattr(
+                sys, "argv", ["serve.py"] if problem == "consent" else ["serve.py", "--apply"]
+            )
+            if problem:
+                with pytest.raises(SystemExit):
+                    service.main()
+            else:
+                service.main()
+            changes = [args for args in calls if args[:1] == ("serve",) and args[1] != "status"]
+            assert changes == (
+                []
+                if problem
+                else [("serve", "--service=" + name, "--https=443", "unix:" + str(path))]
+            )
 
 
 def test_secret_registration_requires_only_the_verified_admin():

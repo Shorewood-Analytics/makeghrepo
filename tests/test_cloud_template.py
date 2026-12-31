@@ -43,8 +43,12 @@ def test_hosted_prebuild_never_falls_back_to_caller(monkeypatch, tmp_path):
 def test_bound_tree_identity_and_private_containment(tree):
     public = files(tree)
     companion = files(tree, private=True, companion=True)
-    assert all(p.startswith("ops/") or p == ".makeghrepo/binding.json" for p in companion)
-    assert not set(public) & set(companion)
+    assert all(
+        p.startswith("ops/") or p in {".gitignore", ".makeghrepo/binding.json"} for p in companion
+    )
+    assert set(public) & set(companion) == {".gitignore"}
+    assert public[".gitignore"] != companion[".gitignore"]
+    assert public[".gitignore"] == files(tree, private=True)[".gitignore"]
     assert json.loads(companion[".makeghrepo/binding.json"]) == {
         "schema_version": 1,
         "repository_id": 742,

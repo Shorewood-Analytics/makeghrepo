@@ -4,6 +4,9 @@ No Actions are permitted here. Keep this repository private and use a dedicated
 administrator. Restrict writers, review changes and verify release digests manually.
 Never commit an API key, App key, personal input or database. The binding maps
 immutable repository IDs. The parent catalog indexes only the public source ID.
+The companion ignores newly created files by default. Review both the ignore
+rules and staged content before introducing another tracked file. A tracked
+policy or reference file must never contain a secret value.
 
 1. Use only an existing zero-cost tailnet and service. Leave the policy disabled
    when unsure. Configure HTTPS, a tagged Service host, service definition for
