@@ -1,0 +1,18 @@
+query($owner:String!, $name:String!, $number:Int!, $cursor:String) {
+  repository(owner:$owner,name:$name) {
+    nameWithOwner
+    pullRequest(number:$number) {
+      state headRefOid isDraft mergeStateStatus reviewDecision
+      statusCheckRollup {
+        state
+        contexts(first:100,after:$cursor) {
+          pageInfo { hasNextPage endCursor }
+          nodes {
+            ... on CheckRun { name status conclusion }
+            ... on StatusContext { name:context state }
+          }
+        }
+      }
+    }
+  }
+}
