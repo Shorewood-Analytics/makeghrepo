@@ -3,13 +3,21 @@ import PackageDescription
 
 let package = Package(
     name: "[[ package_name ]]",
+    platforms: [.macOS(.v13)],
+    products: [
+        .library(name: "[[ package_name ]]Core", targets: ["[[ package_name ]]"]),
+        .executable(name: "[[ project_name ]]", targets: ["[[ package_name ]]CLI"])
+    ],
     targets: [
         .target(name: "[[ package_name ]]"),
+        .executableTarget(name: "[[ package_name ]]CLI", dependencies: ["[[ package_name ]]"]),
         .testTarget(
             name: "[[ package_name ]]Tests",
-            dependencies: ["[[ package_name ]]"]
 [% if py %]
-            , path: "SwiftTests"  // tests/ is Python's; macOS disks ignore case
+            dependencies: ["[[ package_name ]]"],
+            path: "SwiftTests"  // Keep Python's tests/ separate on case-insensitive disks.
+[% else %]
+            dependencies: ["[[ package_name ]]"]
 [% endif %]
         )
     ]

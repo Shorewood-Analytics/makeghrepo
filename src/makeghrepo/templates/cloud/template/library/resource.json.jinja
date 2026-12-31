@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "repository_id": [[ repository_id ]],
+  "version": "0.1.0",
+  "capabilities": [{
+    "name": "measure",
+    "description": "Count Unicode characters and whitespace-delimited words without retaining text.",
+    "inputSchema": {
+      "type": "object",
+      "required": ["text"],
+      "properties": {"text": {"type": "string", "maxLength": 1024}},
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "required": ["characters", "words"],
+      "properties": {
+        "characters": {"type": "integer", "minimum": 0},
+        "words": {"type": "integer", "minimum": 0}
+      },
+      "additionalProperties": false
+    },
+    "invocation": {
+      "workflow": "invoke.yml",
+      "inputs": ["operation", "payload", "revision"],
+      "result": "result/result.json",
+      "cli": ["[[ project_name ]]", "measure"],
+      "mcp": {"transport": "stdio", "tool": "measure"},
+      "http": {"method": "POST", "path": "/v1/measure", "contentType": "application/json"},
+      "wasm": "measure"
+    },
+    "schedule": {
+      "supported": true,
+      "trigger": "caller or public workflow",
+      "default": "off",
+      "variable": "PUBLIC_DAILY_MEASURE",
+      "utc": "17 6 * * *"
+    }
+  }]
+}

@@ -2,6 +2,7 @@
   postgres:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    container: postgres:17
     services:
       postgres:
         image: postgres:17
@@ -9,11 +10,10 @@
           POSTGRES_USER: app
           POSTGRES_PASSWORD: app
           POSTGRES_DB: app
-        ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U app" --health-interval 2s --health-retries 15
     env:
-      PGHOST: localhost
+      PGHOST: postgres
       PGUSER: app
       PGPASSWORD: app
       PGDATABASE: app

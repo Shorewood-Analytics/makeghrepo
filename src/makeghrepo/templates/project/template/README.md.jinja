@@ -2,9 +2,35 @@
 
 [[ description ]]
 
+[% if swift %]
+## Swift CLI
+
+Use Swift 6 or later with Swift Package Manager. On a Mac, target macOS 13 or later.
+
+```sh
+swift run [[ project_name ]] --help
+swift run [[ project_name ]] greet Ada
+```
+
+For a standalone executable, run `swift build -c release` and copy
+`.build/release/[[ project_name ]]` to a directory on your `PATH`.
+
+If Apple's Command Line Tools report a missing `TestingMacros` plugin, run
+the tests with the bundled plugin directory.
+
+```sh
+plugins=/Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing
+swift test -Xswiftc -plugin-path -Xswiftc "$plugins"
+```
+
+[% endif %]
 ## Checks
 
+[% if private %]
+Review these checks before opening a PR. Do not enable private Actions.
+[% else %]
 Run these before opening a PR. CI runs the same ones.
+[% endif %]
 
 ```sh
 [% include '_checks.jinja' %]

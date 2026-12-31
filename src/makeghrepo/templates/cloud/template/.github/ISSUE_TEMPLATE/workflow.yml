@@ -1,0 +1,10 @@
+name: Workflow
+description: Propose a useful repeatable task
+body:
+  - type: textarea
+    id: contract
+    attributes:
+      label: Purpose, public inputs, outputs and scheduling
+      description: Use synthetic examples. Exclude secrets and personal data.
+    validations:
+      required: true

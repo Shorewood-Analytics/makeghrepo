@@ -1,0 +1,87 @@
+name: Publish verified release
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: release
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main' && github.ref_protected
+    uses: ./.github/workflows/ci.yml
+    with:
+      package: true
+  publish:
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: release-*
+          merge-multiple: true
+          digest-mismatch: error
+          path: dist
+      - name: Verify the complete release inventory without executing it
+        working-directory: dist
+        run: |
+          python3 - <<'PY'
+          import hashlib, pathlib
+          name = "[[ project_name ]]"
+          targets = ("Linux-x86_64", "Linux-arm64", "Darwin-arm64")
+          assets = {f"{name}{suffix}-{target}" for target in targets for suffix in ("", "-gui")}
+          assets.update(f"{name}-image-{cpu}.tar" for cpu in ("arm64","x86_64"))
+          assets.update({"install.sh", "compose.yaml", "core.wasm", "runtime-v0.1.0.js", name.replace("-", "_")+"-0.1.0-py3-none-any.whl"})
+          root = pathlib.Path(".")
+          assert {p.name for p in root.iterdir()} == assets | {n+".sha256" for n in assets}
+          for asset in assets:
+              path = root / asset
+              assert path.is_file() and not path.is_symlink() and path.stat().st_size > 0
+              with path.open("rb") as stream:
+                  digest = hashlib.file_digest(stream, "sha256").hexdigest()
+              assert (root/(asset+".sha256")).read_text().split() == [digest,asset]
+          PY
+      - name: Stage and verify the fixed tag before publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag=v0.1.0
+          test "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          # A tag collision must never silently attach the artifacts to a different revision.
+          refs=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$tag" --jq '.[].ref')
+          if grep -Fxq "refs/tags/$tag" <<< "$refs"; then
+            test "$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha)" = "$GITHUB_SHA"
+          fi
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --target "$GITHUB_SHA" --draft --title "$tag" --notes "Verified build at $GITHUB_SHA"
+          fi
+          release=$(gh release view "$tag" --json databaseId,isDraft,targetCommitish)
+          test "$(jq -r .targetCommitish <<< "$release")" = "$GITHUB_SHA"
+          id=$(jq -r .databaseId <<< "$release")
+          if [ "$(jq -r .isDraft <<< "$release")" = true ]; then
+            for file in dist/*; do
+              uploaded=$(gh api "repos/$GH_REPO/releases/$id/assets?per_page=100" --jq '.[].name')
+              if ! grep -Fxq "${file##*/}" <<< "$uploaded"; then
+                gh release upload "$tag" "$file"
+              fi
+            done
+          fi
+          gh api "repos/$GH_REPO/releases/$id/assets?per_page=100" > assets.json
+          python3 - <<'PY'
+          import hashlib, json, pathlib
+          remote = json.load(open("assets.json"))
+          expected = {}
+          for path in pathlib.Path("dist").iterdir():
+              with path.open("rb") as stream:
+                  expected[path.name] = "sha256:" + hashlib.file_digest(stream,"sha256").hexdigest()
+          assert len(remote) == len(expected) and {a["name"]:a["digest"] for a in remote} == expected
+          PY
+          if [ "$(jq -r .isDraft <<< "$release")" = true ]; then
+            gh release edit "$tag" --draft=false
+          fi
+          test "$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha)" = "$GITHUB_SHA"

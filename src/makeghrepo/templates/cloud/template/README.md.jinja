@@ -1,0 +1,100 @@
+# [[ project_name ]]
+
+Turn a repeated task into one versioned operation. Open `web/index.html` to try the example.
+The example counts Unicode characters and whitespace-separated words. It never stores the
+input text. Every transport uses the same inputs and results from `library/resource.json`.
+
+## Edit the web starter
+
+Open `web/index.html` directly in a modern browser. Edit that file, `web/style.css`
+and `web/app.js` to change the interface. Keep the versioned runtime script before
+your JavaScript. No build, server, package manager or Rust edits are needed for
+the included operation.
+
+```js
+const { characters, words } = await Workflow.measure({ text: "one 二" });
+// characters === 5, words === 2
+```
+
+Use this inside an async function or in the browser console. The cloud-built
+`runtime-v0.1.0.js` packages Rust WebAssembly with its small JS adapter. The input
+stays on the device. If WebAssembly is unavailable the page reports that explicitly.
+The HTML form works with keyboard and touch. The optional indicator tries WebGPU,
+then WebGL2 and 2D canvas. The live text result needs none of those graphics APIs.
+
+Only `measure` is prebuilt. Add new operation semantics in `library/src/lib.rs`,
+update the descriptor and adapter and regenerate the runtime through public CI.
+After a release, replace the versioned runtime with the matching verified asset
+when updating the static page. The native executable embeds the packaged page.
+
+## Use the published v0.1.0 release
+
+After a maintainer publishes the verified release, inspect the installer from the tag
+before piping it to a shell. The installer verifies the native asset's SHA-256 and
+version, refuses to overwrite an existing executable and leaves shell files alone.
+The release and its checksums share a trust root. Use a separately verified tag or
+digest for independent provenance.
+
+```sh
+repo=https://github.com/[[ github_owner ]]/[[ project_name ]]
+curl -fsSL "$repo/releases/download/v0.1.0/install.sh" | sh
+export PATH="$HOME/.local/bin:$PATH"
+printf '%s' '{"text":"one 二"}' | [[ project_name ]] measure
+# {"characters":5,"words":2}
+```
+
+Apple Silicon and x86-64/arm64 Linux use compiled release assets. Add
+`| sh -s -- --gui` in place of `| sh` for the GPUI desktop executable.
+Use `tui` for line input and `mcp` for JSON-RPC on standard input.
+The optional Python launcher downloads and verifies the same binary in a temporary
+directory. uv isolates dependencies. It does not sandbox the executable.
+
+```sh
+source=git+https://github.com/[[ github_owner ]]/[[ project_name ]].git@v0.1.0
+printf '%s' '{"text":"one 二"}' | uvx --from "$source" [[ project_name ]] measure
+# Optional persistent launcher
+uv tool install "$source"
+export PATH="$(uv tool dir --bin):$PATH"
+```
+
+## Connect and schedule
+
+Read the parent catalog with `makeghrepo --catalog` or use
+`makeghrepo --complete [[ github_owner ]]/[[ project_name ]]:`. Select
+`[[ github_owner ]]/[[ project_name ]]:measure` with `--invoke` for **public JSON only**.
+The returned result artifact and the relative HTTP path are described in the resource.
+Shortcuts and Home Assistant can POST the same JSON on demand or from their scheduler
+to a configured HTTPS service on an authorized tailnet. A public, non-sensitive daily
+example is off until a maintainer sets both `PUBLIC_DAILY_MEASURE=enabled` and
+`PUBLIC_MEASURE_INPUT` to a public JSON object. Never pass secrets in a dispatch.
+
+## Develop
+
+Use `just --list`. Update the Rust function, migration, descriptor and acceptance
+examples together. The shared schema is tested from Swift, C, C++, Objective-C,
+Bash, Python, MCP, CLI, TUI and Axum. WebKit uses the Rust WASM build. GPUI is a separate native target.
+Run the public manual CI workflow for platform coverage. The public release workflow
+rebuilds, tests, verifies the full inventory and publishes the fixed tag. Update the
+version in all manifests, launchers and workflows together for a new release.
+Refresh the catalog after checks with `makeghrepo --refresh [[ github_owner ]]/[[ project_name ]]`.
+
+Enable local hooks with `just hooks` only when desired. `just checkpoint` is disabled
+by default. The reviewed policy limits it to a bounded agent-branch session, staged
+changes and time or diff thresholds. It never stages, pushes or merges. Describe
+purpose, examples, limitations and storage effects in each workflow change.
+
+## Storage and hosting
+
+Set `WORKFLOW_DB` explicitly to retain only counts. Use `migrate`, `count`, `backup PATH`
+and `restore PATH` with a new destination. Serve binds only an absolute Unix socket in
+a mode-0700 directory named by `WORKFLOW_SOCKET`. Inspect stale sockets before recovery.
+Restrict service access to approved identities at the tailnet boundary.
+
+For a constrained container, use the same installer with `sh -s -- --compose` in
+an empty directory. Set `WORKFLOW_SOCKET_DIR` to an existing private directory writable
+by UID 65532. Start with `docker compose up -d`. The image has no network and no
+capabilities. Its only writable mounts are the socket directory and the named
+`[[ project_name ]]_results` volume. `docker compose down` retains the volume.
+Use `docker compose run --rm library backup /data/snapshot.db`, copy backups to a
+private location, and restore to a new path. Never add volume data to a release or Git.
+For private-only projects Actions, publishing and hosted invocation are unavailable.

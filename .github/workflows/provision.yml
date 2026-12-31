@@ -1,0 +1,31 @@
+name: Prepare workflow template
+run-name: Provision ${{ inputs.request }}
+on:
+  workflow_dispatch:
+    inputs:
+      request:
+        required: true
+        type: string
+        description: Opaque request ID. No repository details or credentials.
+permissions:
+  contents: read
+jobs:
+  render:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/uv
+      - name: Prepare a neutral Git tree with no customer data
+        env:
+          REQUEST: ${{ inputs.request }}
+        run: uv run --locked python -m makeghrepo.hosted "$RUNNER_TEMP/bundle" "$REQUEST" "$GITHUB_SHA"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: template
+          path: ${{ runner.temp }}/bundle/tree.json
+          if-no-files-found: error
+          retention-days: 7

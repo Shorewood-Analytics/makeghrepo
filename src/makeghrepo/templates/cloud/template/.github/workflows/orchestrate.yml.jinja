@@ -1,0 +1,40 @@
+name: Verify approved deployment request
+on:
+  workflow_dispatch:
+    inputs:
+      request_deployment:
+        description: File a private request after verification
+        type: boolean
+        default: false
+permissions: {}
+concurrency:
+  group: approved-deployment
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: >-
+      github.repository_id == '[[ repository_id ]]' &&
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      github.ref_protected && !github.event.repository.private
+    environment: workflow-control
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Read only the reviewed public control program
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/orchestrate.py
+          sparse-checkout-cone-mode: false
+      - name: Verify the release and the approved service
+        env:
+          MGH_APP_ID: ${{ secrets.MGH_APP_ID }}
+          MGH_APP_INSTALLATION: ${{ secrets.MGH_APP_INSTALLATION }}
+          MGH_APP_KEY: ${{ secrets.MGH_APP_KEY }}
+          MGH_COMPANION_ID: ${{ secrets.MGH_COMPANION_ID }}
+          REQUEST_DEPLOYMENT: ${{ inputs.request_deployment }}
+        run: python3 -I scripts/orchestrate.py

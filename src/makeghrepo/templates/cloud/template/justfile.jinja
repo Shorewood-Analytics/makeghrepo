@@ -1,0 +1,44 @@
+set positional-arguments
+
+default:
+    @just --list
+
+# JSON on stdin. Calls the installed, verified native tool.
+measure:
+    @[[ project_name ]] measure
+
+tui:
+    @[[ project_name ]] tui
+
+mcp:
+    @[[ project_name ]] mcp
+
+serve:
+    @[[ project_name ]] serve
+
+# Installation and hook activation are opt-in.
+install:
+    sh install.sh --install
+
+hooks:
+    git config --local core.hooksPath .githooks
+
+checkpoint:
+    python3 scripts/policy.py checkpoint
+
+finish number:
+    python3 scripts/finish.py "$1"
+
+format:
+    cargo fmt --all
+
+verify:
+    python3 scripts/policy.py tree
+    cargo fmt --all -- --check
+    cargo test --locked
+
+backup path:
+    @[[ project_name ]] backup "$1"
+
+restore path:
+    @[[ project_name ]] restore "$1"

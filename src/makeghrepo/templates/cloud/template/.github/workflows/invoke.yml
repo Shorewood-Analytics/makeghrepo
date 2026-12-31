@@ -1,0 +1,51 @@
+name: Run public workflow
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        required: true
+        type: choice
+        options: [measure]
+      payload:
+        type: string
+        description: Non-sensitive public JSON only
+        required: true
+      revision:
+        type: string
+        description: Verified catalog commit
+        required: true
+  schedule:
+    - cron: '17 6 * * *'
+permissions:
+  contents: read
+jobs:
+  run:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.PUBLIC_DAILY_MEASURE == 'enabled')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Require the catalog revision and a declared operation
+        env:
+          REVISION: ${{ inputs.revision }}
+          OPERATION: ${{ inputs.operation }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            test "$GITHUB_SHA" = "$REVISION"
+            test "$OPERATION" = measure
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Invoke the library with public input
+        env:
+          PAYLOAD: ${{ inputs.payload || vars.PUBLIC_MEASURE_INPUT }}
+        run: |
+          test -n "$PAYLOAD" || { echo 'Missing public input'; exit 1; }
+          printf '%s' "$PAYLOAD" | cargo run --locked -q -p workflow-command -- measure > result.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: result
+          path: result.json
+          if-no-files-found: error
+          retention-days: 1

@@ -1,0 +1,29 @@
+[package]
+name = "workflow-command"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+members = ["library", "desktop"]
+default-members = [".", "library"]
+resolver = "3"
+
+[[bin]]
+name = "[[ project_name ]]"
+path = "src/main.rs"
+
+[dependencies]
+workflow-core = { path = "library" }
+axum = "=0.8.9"
+serde_json = "=1.0.157"
+tokio = { version = "=1.55.0", features = ["macros", "net", "rt-multi-thread", "signal"] }
+
+[profile.desktop]
+inherits = "dev"
+debug = 0
+strip = "symbols"
+
+[profile.release.package.workflow-core]
+opt-level = "s"
+strip = "symbols"

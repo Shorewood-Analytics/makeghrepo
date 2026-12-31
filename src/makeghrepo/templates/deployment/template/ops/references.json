@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "provider": "file",
+  "allowed_providers": ["file", "op"],
+  "api_key_ref": "",
+  "notes": "Use a path to an owner-readable file outside Git, or an op:// reference with an existing account. Never put a value here."
+}

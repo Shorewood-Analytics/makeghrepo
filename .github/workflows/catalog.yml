@@ -1,0 +1,43 @@
+name: Register library
+run-name: Register ${{ inputs.request }}
+on:
+  workflow_dispatch:
+    inputs:
+      repository_id:
+        type: string
+        required: true
+        description: Public repository number
+      revision:
+        type: string
+        required: true
+        description: Checked main commit
+      request:
+        type: string
+        required: true
+        description: Opaque request ID
+permissions:
+  contents: read
+concurrency:
+  group: register-library
+  cancel-in-progress: false
+  queue: max
+jobs:
+  register:
+    if: github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      checks: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify scope and checks, then import the pinned library only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY_ID: ${{ inputs.repository_id }}
+          REVISION: ${{ inputs.revision }}
+          PYTHONPATH: src
+        run: python3 -m makeghrepo.cloud.subtrees

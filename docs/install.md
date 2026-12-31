@@ -1,9 +1,9 @@
 # Install and update
 
-Install the Python/Copier distribution with uv. The native Rust binary is parked
-(see below). It needs Git and a GitHub CLI with a classic PAT (scopes in the
-README) for repository creation. Offline rendering needs no GitHub authentication. Selected
-language checks can additionally require their own toolchains.
+Install the Python/Copier launcher with uv. It uses the authenticated `gh`
+already on PATH. Keep credentials out of Git, arguments and shell transcripts.
+See [required repository access](cloud-bootstrap.md#access). No local daughter
+toolchain, server or GitHub Actions runner is required.
 
 ## Python / Copier
 
@@ -15,8 +15,9 @@ makeghrepo --version
 makeghrepo --help
 ```
 
-uv manages the required Python environment. If the command is not found, run
-`uv tool update-shell`, then open a new terminal. To update that installation:
+uv manages the required Python environment. For this shell only, use
+`export PATH="$(uv tool dir --bin):$PATH"`. To update the unpinned installation,
+run the following commands.
 
 ```sh
 uv tool upgrade makeghrepo
@@ -29,6 +30,10 @@ to a tag or commit keeps that constraint during an upgrade; use `uv tool install
 with the intended new source/ref to change it. See [uv's upgrade behavior](https://docs.astral.sh/uv/concepts/tools/#upgrading-tools).
 
 ## Native Rust binaries (parked)
+
+These historical **generator** binaries predate the cloud bootstrap. They do not
+implement this workflow. The compiled executables produced by a new library have
+their own fixed tags and verified release installer.
 
 The Rust implementation is parked on the `rust` branch (see #150). Releases up to
 and including **v0.51.0** contain optimized binaries and `.sha256` files; later
@@ -86,8 +91,7 @@ makeghrepo preview rust --render ./preview-rust
 
 New projects have no license file or license metadata by default. Add `--license MIT`
 only when that is the intended license. The tool refuses to overwrite a nonempty
-render directory. For repository creation, omit `--render`; its normal checks and
-GitHub configuration then apply. Installing an update does not change any existing
+render directory. Use `makeghrepo preview --dry-run` for the cloud plan. Installing an update does not change any existing
 repository's live rules.
 
 ## Release verification
@@ -97,13 +101,13 @@ runners. It builds a wheel, installs it into a clean uv tool directory, and upgr
 a separate Git-installed tool from v0.33.0 to the exact candidate commit. Candidate
 version v0.34.0 is a disposable local fixture; no release or remote tag is created.
 Both installed tools must pass help/version checks and render matching file names,
-bytes, and executable bits for eight representative public/private and
+bytes, and executable bits for ten representative public/private and
 licensed/unlicensed projects.
 
-The installed wheel also runs five real-Git bootstrap and retry scenarios against a
-controlled GitHub fixture, recording the resulting settings, rulesets and push
-behavior. These tests use local bare remotes and never call GitHub or change live
-policy.
+Each candidate installation runs the remote bootstrap against a recording GitHub
+CLI, including interrupted publication, a repeat launch and catalog invocation.
+The fixture does not call GitHub or change live policy. Use a release containing
+the cloud command for the matching release acceptance checks.
 
 The workflow's optional `release` input runs the same installation/render checks
 against a published stable tag's wheel instead, verifying its version before

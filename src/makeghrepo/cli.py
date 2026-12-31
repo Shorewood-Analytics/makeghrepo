@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-import os
+import json
+import re
+import sys
 from enum import StrEnum
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
@@ -50,76 +52,23 @@ def _project_name(raw: str, langs: list[str]) -> str:
     return name
 
 
-def _dry_run(
-    raw_name: str | None,
-    langs: list[str],
-    *,
-    private: bool,
-    lib: bool,
-    project_license: ProjectLicense | None,
-    render: Path | None,
-    owner: str | None,
-    render_only: tuple[str | None, ...],
-) -> None:
-    """Print the bootstrap plan without writing files, running commands or using the network.
-
-    Offline by design (#154): the GitHub account, name availability and resume
-    state are reported as unverified instead of looked up.
-    """
-    if render is not None:
-        raise fail("--dry-run cannot be combined with --render; --render writes preview files")
-    if any(value is not None for value in render_only):
-        raise fail("--author, --description and --year require --render")
-    if owner is not None:
-        try:
-            names.validate_owner(owner)
-        except ValueError as exc:
-            raise fail(str(exc)) from exc
-    base_dir = Path(os.environ.get("MAKEGHREPO_DIR", "~/code/GitHub")).expanduser().resolve()
-    if raw_name is None:
-        name, dest, exists = "random, chosen at creation", base_dir / "<random name>", False
-    else:
-        try:
-            name = _project_name(raw_name, langs)
-        except ValueError as exc:
-            raise fail(str(exc)) from exc
-        dest = base_dir / name
-        exists = dest.exists()
-    typer.echo("Dry run only: no files or directories were written; no network requests were made.")
-    typer.echo(f"Project: {name}")
-    typer.echo(f"Languages: {', '.join(langs) or 'any language'}")
-    typer.echo(f"Destination: {dest}")
-    resume_note = "yes (a real run would try to resume it)" if exists else "no"
-    typer.echo(f"Destination already exists: {resume_note}")
-    typer.echo(f"Visibility requested: {'private' if private else 'public'}")
-    typer.echo(f"Owner requested: {owner or 'the authenticated user (looked up at creation)'}")
-    typer.echo(f"License requested: {(project_license or ProjectLicense.NONE).value}")
-    typer.echo(f"Python library layout: {'yes' if lib else 'no'}")
-    typer.echo(
-        "Plan: look up the GitHub account, render the project (or resume it), run local "
-        "checks, commit, create the GitHub repository, apply settings, then push main."
-    )
-    typer.echo(
-        "Unverified: GitHub identity/authentication, the owner's existence and type, "
-        "repository availability and remote state, local resume metadata, and local tool "
-        "availability."
-    )
-
-
 @app.command(
-    help="Create a new GitHub repo, fully configured. Re-run the same command to resume.\n\n"
-    f"Languages (any number, or none): {', '.join(LANGS)}.",
+    help="Create a shared workflow library through GitHub Actions. Repeat to resume.\n\n"
+    f"Offline --render language options: {', '.join(LANGS)}.",
 )
 def main(
     words: Annotated[
         list[str] | None, typer.Argument(metavar="[NAME] [LANGUAGE]...", show_default=False)
     ] = None,
-    private: Annotated[bool, typer.Option("--private")] = False,
-    lib: Annotated[
+    private: Annotated[
         bool,
         typer.Option(
-            "--lib", help="python: library layout, no console script (like uv init --lib)"
+            "--private", "-p", help="Private, no Actions or publication to the public catalog."
         ),
+    ] = False,
+    lib: Annotated[
+        bool,
+        typer.Option("--lib", help="Use the library layout in offline Python previews"),
     ] = False,
     project_license: Annotated[
         ProjectLicense | None,
@@ -150,43 +99,111 @@ def main(
         typer.Option(
             "--owner",
             metavar="LOGIN",
-            help="Account or organization that owns the new repo (default: you, or "
-            "$MAKEGHREPO_OWNER). With --render: the owner name in the preview.",
+            help="Owner login or organization. Defaults to Shorewood-Analytics for cloud launches.",
         ),
     ] = None,
+    collection: Annotated[
+        str, typer.Option(help="Workflow collection repository.")
+    ] = "Shorewood-Analytics/makeghrepo",
+    agent: Annotated[
+        str | None, typer.Option(help="Dedicated agent login with existing non-admin write access.")
+    ] = None,
+    president: Annotated[
+        str | None, typer.Option(help="Self-requested, verified org president exception.")
+    ] = None,
+    catalog: Annotated[
+        bool, typer.Option("--catalog", help="Read the versioned catalog as JSON.")
+    ] = False,
+    complete: Annotated[str | None, typer.Option(help="List matching public capabilities.")] = None,
+    binding: Annotated[
+        str | None, typer.Option(help="Verify an authorized private mapping for OWNER/NAME.")
+    ] = None,
+    invoke: Annotated[
+        str | None, typer.Option(help="Dispatch a catalog capability with public JSON on stdin.")
+    ] = None,
+    refresh: Annotated[
+        str | None, typer.Option(help="Refresh OWNER/REPO at its verified public main SHA.")
+    ] = None,
+    gui: Annotated[
+        bool, typer.Option("--gui", help="Open the local launch dialog (requires Tk).")
+    ] = False,
     author: Annotated[str | None, typer.Option("--author", hidden=True)] = None,
     description: Annotated[str | None, typer.Option("--description", hidden=True)] = None,
     year: Annotated[str | None, typer.Option("--year", hidden=True)] = None,
 ) -> None:
+    from makeghrepo.cloud import api, bundle
+    from makeghrepo.cloud import catalog as resources
+    from makeghrepo.cloud.launch import Plan, launch
+
+    modes = sum(
+        (
+            catalog,
+            complete is not None,
+            binding is not None,
+            invoke is not None,
+            refresh is not None,
+            gui,
+        )
+    )
+    if modes:
+        if (
+            modes > 1
+            or words
+            or private
+            or render
+            or dry_run
+            or lib
+            or project_license
+            or president is not None
+            or agent is not None
+            or any(v is not None for v in (author, description, year))
+            or (owner is not None and not gui)
+        ):
+            raise fail("Select only one catalog or GUI operation without bootstrap arguments")
+        try:
+            if gui:
+                from makeghrepo.gui import show
+
+                show(owner or "Shorewood-Analytics", collection)
+            elif refresh is not None:
+                resources.refresh(collection, refresh, typer.echo)
+            else:
+                data = resources.read(collection)
+                if binding is not None:
+                    typer.echo(json.dumps(resources.binding(data, binding), sort_keys=True))
+                elif complete is not None:
+                    for match in resources.complete(data, complete):
+                        typer.echo(match)
+                else:
+                    if invoke is not None:
+                        text = sys.stdin.read(8193)
+                        data = resources.invoke(
+                            data, invoke, json.loads(text), lambda line: typer.echo(line, err=True)
+                        )
+                    typer.echo(json.dumps(data, sort_keys=True))
+        except (api.Blocked, ValueError, OSError, KeyError, TypeError) as exc:
+            raise fail(
+                str(exc) if isinstance(exc, api.Blocked) else "Invalid catalog request or response"
+            ) from None
+        return
+
     try:
         raw_name, langs = inputs.parse_words(list(words or []))
-        # Reject invalid names before any authenticated gh operation. Normalization
-        # is retained for compatibility; it never selects a different action. Apply
-        # language-specific restrictions later: a resume uses its recorded languages.
         if raw_name is not None:
             names.validate_name(names.normalize_name(raw_name))
     except ValueError as exc:
         raise fail(str(exc)) from exc
     if lib and "python" not in langs:
         raise fail("--lib only applies to python; add `python` to the language list")
-    if dry_run:
-        _dry_run(
-            raw_name,
-            langs,
-            private=private,
-            lib=lib,
-            project_license=project_license,
-            render=render,
-            owner=owner,
-            render_only=(author, description, year),
-        )
-        return
-
-    # Only validated positional actions reach the renderer. Copier remains the
-    # rendering implementation; parsing/help/version need none of its probes.
-    from makeghrepo import scaffold
-
+    if dry_run and render is not None:
+        raise fail("--dry-run cannot be combined with --render")
+    if render is not None and (
+        agent is not None or president is not None or collection != resources.DEFAULT
+    ):
+        raise fail("Cloud options cannot be combined with --render")
     if render is not None:
+        from makeghrepo import scaffold
+
         try:
             name = _project_name(raw_name if raw_name is not None else "quiet-otter", langs)
             offline_owner = names.validate_owner(owner if owner is not None else "someone")
@@ -210,171 +227,40 @@ def main(
     if any(value is not None for value in (author, description, year)):
         raise fail("--author, --description and --year require --render")
 
-    # Help, version and offline rendering must work on a machine without git or
-    # GitHub credentials, so these are imported only once a real run starts.
-    from makeghrepo import github, gitops
-
-    base_dir = Path(os.environ.get("MAKEGHREPO_DIR", "~/code/GitHub")).expanduser().resolve()
+    if raw_name is not None and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_. -]*", raw_name):
+        raise fail("Use a repository name without owner, path, shell or control characters")
+    if set(langs) - set(bundle.LANGUAGES):
+        raise fail("Use --render for this language. The cloud library has a fixed toolchain.")
     try:
-        # The commit identity is always the authenticated user; the repository
-        # owner may instead be an organization that user can create repos in.
-        user = names.validate_owner(github.current_user())
-        owner = names.validate_owner(owner or os.environ.get("MAKEGHREPO_OWNER") or user)
-        org = False
-        if owner.lower() != user.lower():
-            if github.owner_type(owner) != "Organization":
-                raise ValueError(
-                    f"--owner {owner} is another user's account; only your own account "
-                    "or an organization can own the new repository"
-                )
-            org = True
-        if raw_name:
-            name = names.validate_name(names.normalize_name(raw_name))
-        else:
-            name = names.unique_random_name(
-                lambda n: (base_dir / n).exists() or github.repo_exists(f"{owner}/{n}")
-            )
-        repo = f"{owner}/{name}"
-        dest = base_dir / name
-        resume = dest.exists()
-        on_github = github.repo_exists(repo)
-    except (ValueError, RuntimeError, FileNotFoundError) as exc:
+        plan = Plan(
+            name=_project_name(raw_name or names.random_name(), langs),
+            owner=owner if owner is not None else "Shorewood-Analytics",
+            private=private,
+            license=(project_license or ProjectLicense.NONE).value,
+            president=president,
+            agent=agent,
+            collection=collection,
+        )
+    except ValueError as exc:
         raise fail(str(exc)) from exc
+    if dry_run:
+        typer.echo("Dry run only. No writes or network requests were made.")
+        for line in plan.describe():
+            typer.echo(line)
+        typer.echo(
+            "Unverified: GitHub identity, permissions, name availability and runner capacity."
+        )
+        return
 
-    want_private = private
-    if resume:
-        # makeghrepo git-inits right after rendering, so a dir without .git isn't ours.
-        if not (dest / ".git").is_dir():
-            raise fail(f"{dest} exists but isn't a git repo; pick another name")
-        # Any git repo can sit at this path; only the marker proves makeghrepo made it.
-        marker = gitops.read_marker(dest)
-        if marker is None:
-            raise fail(
-                f"{dest} is a git repo makeghrepo didn't create "
-                "(no .git/makeghrepo.json); pick another name"
-            )
-        if marker.get("owner") != owner or marker.get("name") != name:
-            raise fail(
-                f"{dest}'s recorded owner/name does not match {repo}; "
-                "restore the original account and folder name before resuming"
-            )
-        try:
-            gitops.validate_origin(dest, repo)
-        except RuntimeError as exc:  # includes gitops.GitError
-            raise fail(str(exc)) from exc
-        if private and not marker.get("private"):
-            raise fail(f"{repo} was created public; re-run without --private or pick another name")
-        want_private = bool(marker.get("private"))
-        # Older makeghrepo versions always generated MIT, before recording a choice.
-        recorded_license = marker.get("license", "MIT")
-        if recorded_license not in ("none", "MIT"):
-            raise fail(f"{dest} has an invalid recorded license; review its resume marker")
-        if project_license is not None and project_license.value != recorded_license:
-            raise fail(
-                f"{repo} was created with license {recorded_license}; "
-                "a resume never changes licensing. Re-run without --license"
-            )
-        recorded = [str(lang) for lang in marker.get("languages") or []]
-        if any(lang not in LANGS for lang in recorded):
-            raise fail(f"{dest} has an unknown recorded language; review its resume marker")
-        if langs and langs != recorded:
-            typer.echo(f"note: ignoring languages on resume; using {', '.join(recorded) or 'none'}")
-        langs = recorded
-        typer.echo(f"resuming {dest}")
-    elif on_github:
-        raise fail(f"{repo} already exists on GitHub")
-    else:
-        try:
-            _project_name(name, langs)
-        except ValueError as exc:
-            raise fail(str(exc)) from exc
-        typer.echo(f"creating {dest} [{', '.join(langs) or 'any language'}]")
-        author_name = gitops.author_from_git_config()[0] or user
-        scaffold.render(dest, {
-            "project_name": name,
-            "package_name": names.package_name(name),
-            "description": name,
-            # Only the name: an email would be published in the repo.
-            "author_name": author_name,
-            "github_owner": owner,
-            "github_org": org,
-            "private": private,
-            "py_lib": lib,
-            "project_license": (project_license or ProjectLicense.NONE).value,
-            "languages": langs,
-        })  # fmt: skip
-        gitops.init(dest)
-        # A fresh host or CI runner may have no git identity configured anywhere;
-        # fall back to the authenticated GitHub user so `git commit` never fails on that.
-        gitops.ensure_identity(dest, author_name, f"{user}@users.noreply.github.com")
-        # Written before the smoke test so an interrupted first run can still resume.
-        gitops.write_marker(dest, {
-            "schema": 1,
-            "name": name,
-            "owner": owner,
-            "private": private,
-            "languages": langs,
-            "lib": lib,
-            "license": (project_license or ProjectLicense.NONE).value,
-            "created_by": f"makeghrepo {_version()}",
-        })  # fmt: skip
-
-    if not resume or not gitops.has_commits(dest):  # earlier check/commit failed
-        try:
-            scaffold.smoke_test(dest, langs, typer.echo)
-            gitops.commit_all(dest, "setup")
-        except RuntimeError as exc:  # includes gitops.GitError
-            raise fail(
-                f"{exc}\nThis invocation stopped before its GitHub creation/push steps.\n"
-                f"Earlier lookup {'found a repository' if on_github else 'found no repository'} "
-                f"at https://github.com/{repo}; this is not a publication history check.\n"
-                f"Local project retained at {dest}. Fix it, then re-run the same command."
-            ) from exc
-
-    creation_attempted = False
     try:
-        if on_github:
-            actual_private = github.is_private(repo)
-            if want_private and not actual_private:
-                raise fail(
-                    f"{repo} is public on GitHub, but this project was created private. "
-                    "Refusing to publish; makeghrepo never changes visibility. "
-                    "Restore the remote's private visibility before retrying"
-                )
-            private = actual_private
-        else:
-            private = want_private
-            creation_attempted = True
-            github.create_repo(repo, dest, name, private)
-    except github.GhError as exc:
-        effect = (
-            "Remote creation was attempted; remote creation may have completed."
-            if creation_attempted
-            else (
-                "Remote visibility lookup failed; "
-                "creation/push was not attempted by this invocation."
-            )
+        launch(plan, typer.echo)
+    except (api.Blocked, OSError, ValueError, KeyError, TypeError) as exc:
+        detail = (
+            str(exc)
+            if isinstance(exc, api.Blocked)
+            else "Invalid response or inaccessible launch state"
         )
         raise fail(
-            f"{exc}\n{effect}\n"
-            f"Inspect https://github.com/{repo} before any cleanup.\n"
-            f"Local project is intact at {dest}; re-run to retry."
-        ) from exc
-
-    # Bootstrap only: a configuration rerun must never publish subsequent local work.
-    try:
-        pushed = on_github and gitops.remote_has_main(dest)
-    except gitops.GitError as exc:
-        raise fail(
-            f"{exc}\nCould not check remote main; refusing to push. "
-            f"Inspect https://github.com/{repo}.\n"
-            f"Local project is intact at {dest}; re-run to retry."
-        ) from exc
-    push = None if pushed else lambda: gitops.push_main(dest)
-    failed = github.configure_all(
-        repo, private=private, push=push, log=typer.echo, org=org, new_repo=not on_github
-    )
-    typer.echo(f"\nhttps://github.com/{repo}\ncd {dest}")
-    if failed:
-        typer.echo(f"{len(failed)} step(s) failed. Fix, then re-run: makeghrepo {name}")
-        raise typer.Exit(2)
+            f"{detail}\nInspect https://github.com/{plan.repo} before cleanup. "
+            f"Effects may be partial. Repeat with name {plan.name} and the same options to resume."
+        ) from None

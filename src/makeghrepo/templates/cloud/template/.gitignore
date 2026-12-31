@@ -1,0 +1,32 @@
+# Local state and native output
+target/
+.build/
+.swiftpm/
+.venv/
+dist/
+image/
+__pycache__/
+*.py[cod]
+*.db*
+*.sqlite*
+*.sock
+*.bak
+*.log
+*.tar
+*.whl
+*.dylib
+*.so
+*.o
+# Machine settings and credentials
+.env*
+*.pem
+*.key
+*.p12
+*.pfx
+credentials*
+secrets.*
+.netrc
+.DS_Store
+._*
+.Spotlight-V100
+.Trashes

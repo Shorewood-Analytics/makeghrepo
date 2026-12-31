@@ -1,4 +1,4 @@
-"""Bootstrap a new uv project from a template and publish it to GitHub."""
+"""Launch a reusable workflow library through the authenticated GitHub API."""
 
 
 def main() -> None:
