@@ -1,0 +1,23 @@
+set positional-arguments
+
+default:
+    @just --list
+
+build:
+    cargo build --locked --release
+
+test:
+    cargo test --locked
+
+lint:
+    cargo fmt --check
+    cargo clippy --locked --all-targets -- -D warnings
+
+package:
+    cargo package --locked
+
+install:
+    cargo install --locked --path .
+
+run *args:
+    cargo run --locked -- "$@"
